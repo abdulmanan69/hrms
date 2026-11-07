@@ -25,6 +25,7 @@ import { integrationRoutes } from './routes/integrations.js';
 import { connectRoutes } from './routes/connect.js';
 import { salesRoutes } from './routes/sales.js';
 import { attendanceRoutes } from './routes/attendance.js';
+import { settingsRoutes } from './routes/settings.js';
 import { opsRoutes } from './routes/ops.js';
 import { pinoLogMethod, recordRequest } from './lib/opsLog.js';
 import { realtimeSocketRoute, realtimeTicketRoutes } from './routes/realtime.js';
@@ -189,6 +190,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(connectRoutes, { prefix: '/connect' });
       await api.register(salesRoutes, { prefix: '/sales' });
       await api.register(attendanceRoutes, { prefix: '/attendance' });
+      await api.register(settingsRoutes, { prefix: '/settings' });
       await api.register(realtimeTicketRoutes, { prefix: '/realtime' });
     },
     { prefix: '/api/v1' },

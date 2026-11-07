@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/api';
 import { label, todayISO } from '../../lib/format';
 import { EMPLOYMENT_STATUSES, empKeys, employeesApi, type EmployeeDetail, type EmployeeInput, type EmploymentStatus } from '../../api/employees';
 import { useInvalidateEmployees } from './parts';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
 type FormState = Record<
   | 'firstName'
@@ -139,6 +140,7 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
   const invalidate = useInvalidateEmployees();
   const [f, setF] = useState<FormState>(existing ? fromEmployee(existing) : EMPTY);
   const showSensitive = existing ? existing.sensitiveVisible : true;
+  const bankSaver = useSaveToList('banks');
 
   const depts = useQuery({ queryKey: empKeys.departments, queryFn: employeesApi.departments });
   const desigs = useQuery({ queryKey: empKeys.designations, queryFn: employeesApi.designations });
@@ -168,6 +170,7 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
       return existing ? employeesApi.update(existing.sipId, body) : employeesApi.create({ ...body, sipId: f.sipId.trim() || undefined });
     },
     onSuccess: (emp) => {
+      if (showSensitive) bankSaver.commit(f.bankName);
       invalidate();
       toast(existing ? 'Changes saved' : `Added ${emp.name} as SIP ${emp.sipId}`);
       navigate(`/employees/${emp.sipId}`);
@@ -350,9 +353,15 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
         {showSensitive && (
           <Section title="Bank" meta="Where salary is paid">
             <Grid cols={3}>
-              <Field label="Bank" error={err('bankName')}>
-                <input className="input" placeholder="e.g. HBL" {...bind('bankName')} />
-              </Field>
+              <PickOrType
+                list="banks"
+                label="Bank"
+                otherPlaceholder="Bank or wallet name"
+                error={err('bankName')}
+                value={f.bankName}
+                onChange={(v) => setF((x) => ({ ...x, bankName: v }))}
+                saver={bankSaver}
+              />
               <Field label="Account number or IBAN" error={err('accountNo')} className="sm:col-span-2">
                 <input className="input num" {...bind('accountNo')} />
               </Field>

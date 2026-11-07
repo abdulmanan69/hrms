@@ -8,6 +8,7 @@ import { Bar, Card, CardHead, EmptyState, ErrorState, Field, FormError, ICON, Lo
 import { useAuth } from '../../lib/auth';
 import { date, money, month as monthText, todayISO } from '../../lib/format';
 import { PersonPicker } from '../payroll/shared';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
 type Tab = 'people' | 'sales';
 
@@ -315,9 +316,11 @@ function SalesList({ month, manage }: { month: string; manage: boolean }) {
 function VoidModal({ sale, onClose }: { sale: Sale; onClose: () => void }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
+  const saver = useSaveToList('saleVoidReasons');
   const m = useMutation({
     mutationFn: () => salesApi.void(sale.id, reason.trim()),
     onSuccess: () => {
+      saver.commit(reason);
       toast('Sale voided');
       void qc.invalidateQueries({ queryKey: ['sales'] });
       onClose();
@@ -345,9 +348,16 @@ function VoidModal({ sale, onClose }: { sale: Sale; onClose: () => void }) {
         {sale.source !== 'manual' ? ', and later syncs from VICIdial will not restore it' : ''}.
       </p>
       <div className="mt-4">
-        <Field label="Reason">
-          <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Cancelled by customer" autoFocus />
-        </Field>
+        <PickOrType
+          list="saleVoidReasons"
+          label="Reason"
+          required
+          otherPlaceholder="Type the reason"
+          maxLength={300}
+          value={reason}
+          onChange={setReason}
+          saver={saver}
+        />
       </div>
       <FormError message={m.error?.message} />
     </Modal>

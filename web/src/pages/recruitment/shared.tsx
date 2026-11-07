@@ -27,6 +27,7 @@ import {
 import { ApiError } from '../../lib/api';
 import { date, initials, label, todayISO } from '../../lib/format';
 import { Field, FormError, Modal, Segmented, SipId, toast } from '../../components/ui';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
 /* ------------------------------------------------------------------ */
 /* Lookups and cache                                                    */
@@ -211,12 +212,14 @@ export function RejectModal({
 }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
+  const saver = useSaveToList('rejectReasons');
   useEffect(() => {
     if (open) setReason('');
   }, [open]);
   const m = useMutation({
-    mutationFn: () => recruitmentApi.reject(application!.id, reason || null),
+    mutationFn: () => recruitmentApi.reject(application!.id, reason.trim() || null),
     onSuccess: () => {
+      saver.commit(reason);
       invalidateRecruitment(qc);
       toast(`Rejected ${candidateName}`);
       onClose();
@@ -236,9 +239,18 @@ export function RejectModal({
           The application for {application?.positionApplied} closes at {stageText(application?.currentStage)} and leaves the pipeline. You can reopen it later
           by moving its stage.
         </p>
-        <Field label="Reason">
-          <textarea className="input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Optional, kept in the stage history" />
-        </Field>
+        <PickOrType
+          list="rejectReasons"
+          label="Reason"
+          hint="Optional, kept in the stage history"
+          placeholder="No reason given"
+          otherPlaceholder="Type the reason"
+          multiline
+          maxLength={1000}
+          value={reason}
+          onChange={setReason}
+          saver={saver}
+        />
         <FormError message={m.error?.message} />
       </form>
     </Modal>

@@ -16,6 +16,7 @@ import {
   toast,
 } from '../../components/ui';
 import { dateTime, fileSize, label } from '../../lib/format';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import {
   DOCUMENT_LABELS,
   DOCUMENT_TYPES,
@@ -291,9 +292,14 @@ export function ReasonModal({
   onConfirm: (reason: string) => void;
 }) {
   const [reason, setReason] = useState('');
+  const saver = useSaveToList('deactivationReasons');
   const close = () => {
     setReason('');
     onClose();
+  };
+  const confirm = () => {
+    saver.commit(reason);
+    onConfirm(reason.trim());
   };
   return (
     <Modal
@@ -305,7 +311,7 @@ export function ReasonModal({
           <button className="btn-secondary" onClick={close} disabled={busy}>
             Cancel
           </button>
-          <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={() => onConfirm(reason.trim())}>
+          <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={confirm}>
             {confirmLabel}
           </button>
         </>
@@ -313,9 +319,18 @@ export function ReasonModal({
     >
       <div className="text-sm text-ink-2">{body}</div>
       <div className="mt-4 space-y-3">
-        <Field label="Reason" required hint="Kept in the history, e.g. resigned, contract ended">
-          <textarea className="input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
-        </Field>
+        <PickOrType
+          list="deactivationReasons"
+          label="Reason"
+          required
+          hint="Kept in the history"
+          otherPlaceholder="Type the reason"
+          multiline
+          maxLength={500}
+          value={reason}
+          onChange={setReason}
+          saver={saver}
+        />
         <FormError message={error} />
       </div>
     </Modal>
