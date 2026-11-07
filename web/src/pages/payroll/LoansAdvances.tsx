@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { date, money, month, todayISO } from '../../lib/format';
 import { MoneyInput, PersonPicker } from './shared';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
 const ENTRY: Record<string, { text: string; tone: Tone }> = {
   loan: { text: 'Loan', tone: 'neutral' },
@@ -202,10 +203,12 @@ function GiveModal({ employee, onClose }: { employee: { sipId: string; name: str
   const [installment, setInstallment] = useState('');
   const [entryDate, setEntryDate] = useState(todayISO());
   const [note, setNote] = useState('');
+  const saver = useSaveToList('loanPurposes');
   const save = useMutation({
     mutationFn: () =>
       payrollApi.giveLoan({ sipId: person!.sipId, type, amount: Number(amount), installment: Number(installment), entryDate, note: note.trim() || undefined }),
     onSuccess: () => {
+      saver.commit(note);
       toast(type === 'loan' ? 'Loan recorded' : 'Advance recorded');
       void qc.invalidateQueries({ queryKey: ['payroll'] });
       onClose();
@@ -252,9 +255,7 @@ function GiveModal({ employee, onClose }: { employee: { sipId: string; name: str
         <Field label="Date given">
           <input type="date" className="input" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
         </Field>
-        <Field label="Note">
-          <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason or approval reference" />
-        </Field>
+        <PickOrType list="loanPurposes" label="Purpose" otherPlaceholder="Reason or approval reference" maxLength={300} value={note} onChange={setNote} saver={saver} />
         <FormError message={save.error?.message} />
       </div>
     </Modal>
