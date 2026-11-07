@@ -13,6 +13,7 @@ import { Users } from './pages/admin/Users';
 import { AuditTrail } from './pages/admin/AuditTrail';
 import { Companies } from './pages/admin/Companies';
 import { Integrations } from './pages/admin/Integrations';
+import { Lists } from './pages/admin/Lists';
 // Recruitment
 import { Pipeline } from './pages/recruitment/Pipeline';
 import { Candidates } from './pages/recruitment/Candidates';
@@ -130,6 +131,7 @@ export function App() {
         {/* the page itself checks for a super admin; the server refuses everyone else */}
         <Route path="/admin/companies" element={<Companies />} />
         <Route path="/admin/integrations" element={P(['integrations.manage'], <Integrations />)} />
+        <Route path="/settings/lists" element={P(['settings.manage'], <Lists />)} />
 
         <Route path="*" element={<EmptyState title="Page not found" hint="Check the address or pick a page from the menu" illustration="empty.not-found" />} />
       </Routes>

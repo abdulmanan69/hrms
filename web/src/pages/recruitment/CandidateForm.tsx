@@ -7,6 +7,7 @@ import { SOURCE_HINT, orgApi, recruitmentApi, type Candidate, type CandidateInpu
 import { useAuth } from '../../lib/auth';
 import { todayISO } from '../../lib/format';
 import { Field, FormError, Modal, toast } from '../../components/ui';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { DuplicateNotice, duplicateOf, invalidateRecruitment, usePositions, useRecruitUsers } from './shared';
 
 type Form = Required<{ [K in keyof CandidateInput]: string }>;
@@ -63,6 +64,7 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
   const [ownerId, setOwnerId] = useState('');
   const [applied, setApplied] = useState('');
   const [followup, setFollowup] = useState('');
+  const sourceSaver = useSaveToList('candidateSources');
 
   useEffect(() => {
     if (!open) return;
@@ -97,6 +99,7 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
         .then((r) => ({ id: r.candidate.id }));
     },
     onSuccess: ({ id }) => {
+      sourceSaver.commit(f.source);
       invalidateRecruitment(qc);
       toast(editing ? 'Candidate updated' : 'Candidate added');
       onClose();
@@ -255,9 +258,14 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
 
         <section className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-[1fr_2fr]">
-            <Field label="Source" hint={SOURCE_HINT}>
-              <input className="input" value={f.source} onChange={set('source')} />
-            </Field>
+            <PickOrType
+              list="candidateSources"
+              label="Source"
+              hint={`Where they came from. Pick Other to type a campaign or code, ${SOURCE_HINT}`}
+              value={f.source}
+              onChange={(v) => setF((x) => ({ ...x, source: v }))}
+              saver={sourceSaver}
+            />
             <Field label="Notes" hint="Recruiter remarks">
               <textarea className="input" rows={2} value={f.notes} onChange={set('notes')} />
             </Field>

@@ -22,6 +22,7 @@ import { currentMonth } from '../../api/sales';
 import { employeesApi } from '../../api/employees';
 import { EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHeader, SearchInput, Stat, toast, useDebounced } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
+import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { date, month as monthText, relative } from '../../lib/format';
 
 const LEGEND: AttendanceStatus[] = ['present', 'late', 'half_day', 'absent', 'leave', 'off'];
@@ -207,12 +208,19 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
   const qc = useQueryClient();
   const [status, setStatus] = useState<ManualStatus>(day.manual && day.status && day.status !== 'working' ? day.status : 'present');
   const [note, setNote] = useState(day.note ?? '');
+  const noteSaver = useSaveToList('attendanceNotes');
   const done = (msg: string) => {
     qc.invalidateQueries({ queryKey: ['attendance'] });
     toast(msg);
     onClose();
   };
-  const save = useMutation({ mutationFn: () => attendanceApi.setDay(row.sipId, day.day, { status, note: note.trim() || null }), onSuccess: () => done('Day saved') });
+  const save = useMutation({
+    mutationFn: () => attendanceApi.setDay(row.sipId, day.day, { status, note: note.trim() || null }),
+    onSuccess: () => {
+      noteSaver.commit(note);
+      done('Day saved');
+    },
+  });
   const clear = useMutation({ mutationFn: () => attendanceApi.clearDay(row.sipId, day.day), onSuccess: () => done('Handed back to the dialer') });
 
   return (
@@ -251,9 +259,17 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
             ))}
           </select>
         </Field>
-        <Field label="Note" hint="Why the day differs from the dialer, e.g. field visit or dialer outage">
-          <input className="input" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
-        </Field>
+        <PickOrType
+          list="attendanceNotes"
+          label="Note"
+          hint="Why the day differs from the dialer"
+          placeholder="No note"
+          otherPlaceholder="Type the note"
+          maxLength={300}
+          value={note}
+          onChange={setNote}
+          saver={noteSaver}
+        />
         <FormError message={(save.error ?? clear.error)?.message} />
       </div>
     </Modal>

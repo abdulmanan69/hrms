@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { settings } from '../db/schema.js';
 import { DEFAULT_ATTENDANCE, type AttendanceSettings } from './attendance.js';
+import { DEFAULT_LISTS, type ListSettings } from './lists.js';
 
 /**
  * Payroll rules. Defaults follow common Pakistani practice and the Finance Act
@@ -81,6 +82,8 @@ export const DEFAULT_SETTINGS = {
   } satisfies IncentiveSettings as IncentiveSettings,
   company: { name: 'WaveTech', currency: 'PKR' } satisfies CompanySettings as CompanySettings,
   attendance: DEFAULT_ATTENDANCE as AttendanceSettings,
+  // pick lists HR chooses from in forms (services/lists.ts)
+  lists: DEFAULT_LISTS as ListSettings,
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;
