@@ -25,6 +25,7 @@ import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { employeeNameSql, fullName } from '../services/people.js';
 import { getSetting, setSetting, type PayrollSettings } from '../services/settings.js';
 import { A_COMPONENTS, AUTO_C_COMPONENTS } from '../services/payrollEngine.js';
+import { BASIC_KEY, keyOf, legacyColumns, sectionAProblems, splitGross, type StructureComponent } from '../services/salaryComponents.js';
 import { ROLE_COMPONENT } from '../services/incentives.js';
 import { renderPayslipsPdf } from '../services/payslipPdf.js';
 import type { FastifyReply } from 'fastify';
@@ -159,6 +160,7 @@ const structureCols = {
   petrolAllowance: salaryStructures.petrolAllowance,
   otherAllowance: salaryStructures.otherAllowance,
   grossSalary: salaryStructures.grossSalary,
+  components: salaryStructures.components,
   pfApplicable: salaryStructures.pfApplicable,
   eobiApplicable: salaryStructures.eobiApplicable,
   whtApplicable: salaryStructures.whtApplicable,
@@ -222,6 +224,57 @@ const settingsSchema = z
     });
     if (slabs[slabs.length - 1].to !== null) ctx.addIssue({ code: 'custom', path: ['whtSlabs'], message: 'The last slab must be open-ended' });
   });
+
+/**
+ * The pay a new salary row holds, from whichever the caller gave: a gross
+ * (split by the section A percentages), components, or the five fixed amounts.
+ */
+async function payOf(
+  tx: DbOrTx,
+  body: {
+    grossSalary?: number;
+    components?: Array<{ key?: string; name: string; amount: number }>;
+    basicSalary?: number;
+    houseRent: number;
+    medicalAllowance: number;
+    petrolAllowance: number;
+    otherAllowance: number;
+  },
+) {
+  let comps: StructureComponent[] | null = null;
+  if (body.components) {
+    const setup = (await getSetting(tx, 'salaryComponents')).sectionA;
+    const seen = new Set<string>();
+    comps = body.components.map((c) => {
+      const known = setup.find((x) => x.name.toLowerCase() === c.name.toLowerCase());
+      let key = c.key || known?.key || keyOf(c.name);
+      if (c.name.toLowerCase() === 'basic') key = BASIC_KEY;
+      if (seen.has(key)) throw new ValidationError(c.name + ' is in the list twice');
+      seen.add(key);
+      return { key, name: key === BASIC_KEY ? 'Basic' : c.name, amount: c.amount };
+    });
+    if (body.grossSalary !== undefined && comps.reduce((n, c) => n + c.amount, 0) !== body.grossSalary) {
+      throw new ValidationError('The components do not add up to the gross salary');
+    }
+  } else if (body.grossSalary !== undefined && body.basicSalary === undefined) {
+    comps = splitGross(body.grossSalary, (await getSetting(tx, 'salaryComponents')).sectionA);
+  }
+  if (comps) {
+    const basic = comps.find((c) => c.key === BASIC_KEY);
+    if (!basic || basic.amount <= 0) throw new ValidationError('Basic salary must be above 0');
+    const kept = comps.filter((c) => c.amount > 0 || c.key === BASIC_KEY);
+    return { ...legacyColumns(kept), grossSalary: kept.reduce((n, c) => n + c.amount, 0), components: kept };
+  }
+  if (!body.basicSalary || body.basicSalary <= 0) throw new ValidationError('Basic salary must be above 0');
+  const legacy = {
+    basicSalary: body.basicSalary,
+    houseRent: body.houseRent,
+    medicalAllowance: body.medicalAllowance,
+    petrolAllowance: body.petrolAllowance,
+    otherAllowance: body.otherAllowance,
+  };
+  return { ...legacy, grossSalary: Object.values(legacy).reduce((n, x) => n + x, 0), components: null };
+}
 
 export async function payrollRoutes(app: FastifyInstance): Promise<void> {
   const view = { preHandler: requirePermission('payroll.view') };
@@ -388,8 +441,10 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(req.params);
     const run = await getRun(db, id);
     const { slips, lines } = await runExportRows(id);
-    const comps = { B: new Set<string>(), C: new Set<string>() };
-    for (const l of lines) if (l.section !== 'A') comps[l.section].add(l.component);
+    const comps = { A: new Set<string>(), B: new Set<string>(), C: new Set<string>() };
+    for (const l of lines) comps[l.section].add(l.component);
+    // the fixed five first, then any custom section A components
+    const aCols = [...A_COMPONENTS, ...[...comps.A].filter((c) => !(A_COMPONENTS as readonly string[]).includes(c)).sort()];
     const cCols = [...AUTO_C_COMPONENTS, ...[...comps.C].filter((c) => !(AUTO_C_COMPONENTS as readonly string[]).includes(c)).sort()];
     const bCols = [...comps.B].sort();
     const sensitive = can(req.auth, 'employees.sensitive');
@@ -404,7 +459,7 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
       'New salary days',
       'Not joined days',
       'Unpaid days',
-      ...A_COMPONENTS.map((c) => `A ${c}`),
+      ...aCols.map((c) => `A ${c}`),
       'A Gross earned',
       ...bCols.map((c) => `B ${c}`),
       'B Total additions',
@@ -427,7 +482,7 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
         s.newSalaryDays,
         s.notJoinedDays,
         s.unpaidDays,
-        ...A_COMPONENTS.map((c) => amt('A', c)),
+        ...aCols.map((c) => amt('A', c)),
         s.grossA,
         ...bCols.map((c) => amt('B', c)),
         s.totalAdditionsB,
@@ -704,7 +759,18 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
       .object({
         sipId: z.string().trim().min(1),
         effectiveFrom: isoDate,
-        basicSalary: money.refine((n) => n > 0, 'Basic salary must be above 0'),
+        /**
+         * Three ways to give the pay: just the gross (split by the section A
+         * percentages in Payroll rules), the components themselves, or the five
+         * fixed amounts (older clients).
+         */
+        grossSalary: money.optional(),
+        components: z
+          .array(z.object({ key: z.string().trim().max(40).optional(), name: z.string().trim().min(1).max(60), amount: money }))
+          .min(1)
+          .max(20)
+          .optional(),
+        basicSalary: money.optional(),
         houseRent: money.default(0),
         medicalAllowance: money.default(0),
         petrolAllowance: money.default(0),
@@ -740,10 +806,20 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
         .where(and(eq(salaryStructures.sipId, body.sipId), lte(salaryStructures.effectiveFrom, body.effectiveFrom)))
         .orderBy(desc(salaryStructures.effectiveFrom))
         .limit(1);
-      const gross = body.basicSalary + body.houseRent + body.medicalAllowance + body.petrolAllowance + body.otherAllowance;
+      const pay = await payOf(tx, body);
+      const gross = pay.grossSalary;
       const [created] = await tx
         .insert(salaryStructures)
-        .values({ ...body, note: body.note ?? null, grossSalary: gross, createdBy: req.auth.userId })
+        .values({
+          sipId: body.sipId,
+          effectiveFrom: body.effectiveFrom,
+          ...pay,
+          pfApplicable: body.pfApplicable,
+          eobiApplicable: body.eobiApplicable,
+          whtApplicable: body.whtApplicable,
+          note: body.note ?? null,
+          createdBy: req.auth.userId,
+        })
         .returning();
       const name = fullName(emp);
       await writeAudit(tx, req, {
@@ -931,6 +1007,52 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
     const payroll = await getSetting(db, 'payroll');
     const leave = await getSetting(db, 'leave');
     return { ...payroll, weekendDays: leave.weekendDays };
+  });
+
+  /** Section A components with their share of the gross, and the earnings / deductions HR picks from. */
+  app.get('/components', { preHandler: requirePermission('payroll.view', 'payroll.manage', 'settings.manage') }, async () => getSetting(db, 'salaryComponents'));
+
+  app.put('/components', { preHandler: requirePermission('payroll.manage', 'settings.manage') }, async (req) => {
+    const item = z.object({ name: z.string().trim().min(1).max(60), amount: money.nullable().default(null) });
+    const body = z
+      .object({
+        sectionA: z
+          .array(z.object({ key: z.string().trim().max(40).optional(), name: z.string().trim().min(1).max(60), percent: z.number().min(0).max(100) }))
+          .min(1)
+          .max(20),
+        additions: z.array(item).max(60),
+        deductions: z.array(item).max(60),
+      })
+      .parse(req.body);
+    const used = new Set<string>();
+    const sectionA = body.sectionA.map((c) => {
+      let key = c.key && c.key.length ? c.key : keyOf(c.name);
+      if (c.name.toLowerCase() === 'basic') key = BASIC_KEY;
+      while (used.has(key)) key = key + '_2';
+      used.add(key);
+      return { key, name: key === BASIC_KEY ? 'Basic' : c.name, percent: Math.round(c.percent * 100) / 100 };
+    });
+    const problems = sectionAProblems(sectionA);
+    if (problems.length) throw new ValidationError(problems.join('. '));
+    const reservedB = Object.values(ROLE_COMPONENT).map((x) => x.toLowerCase());
+    const reservedC = (AUTO_C_COMPONENTS as readonly string[]).map((x) => x.toLowerCase());
+    const clean = (list: Array<{ name: string; amount: number | null }>, reserved: string[]) => {
+      const seen = new Set<string>();
+      return list.filter((i) => {
+        const n = i.name.toLowerCase();
+        if (reserved.includes(n)) throw new ValidationError('"' + i.name + '" is worked out automatically, so it cannot be picked by hand');
+        if (seen.has(n)) return false;
+        seen.add(n);
+        return true;
+      });
+    };
+    const value = { sectionA, additions: clean(body.additions, reservedB), deductions: clean(body.deductions, reservedC) };
+    await db.transaction(async (tx) => {
+      const before = await getSetting(tx, 'salaryComponents');
+      await setSetting(tx, 'salaryComponents', value, req.auth.userId);
+      await writeAudit(tx, req, { action: 'update', entity: 'settings', entityId: 'salary_components', summary: 'updated the salary components', before, after: value });
+    });
+    return value;
   });
 
   app.put('/settings', { preHandler: requirePermission('payroll.manage', 'settings.manage') }, async (req) => {

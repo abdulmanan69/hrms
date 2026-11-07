@@ -5,6 +5,7 @@ import { payrollApi, type PayrollRules, type WhtSlab } from '../../api/payroll';
 import { ErrorState, Field, FormError, ICON, Loading, PageHeader, Segmented, toast } from '../../components/ui';
 import { money } from '../../lib/format';
 import { MoneyInput } from './shared';
+import { SalaryComponentsCard } from './SalaryComponents';
 
 type SlabDraft = { to: string; fixed: string; rate: string };
 
@@ -59,6 +60,8 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
           </button>
         }
       />
+
+      <SalaryComponentsCard />
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="card xl:col-span-2">

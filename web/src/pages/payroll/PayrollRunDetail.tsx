@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, ExternalLink, FileDown, Landmark, Pencil, RotateCcw, RefreshCw, Trash2, X } from 'lucide-react';
-import { B_COMPONENTS, payrollApi, type Payslip, type PayslipLine, type Run, type Skipped } from '../../api/payroll';
+import { payrollApi, type Payslip, type PayslipLine, type Run, type Skipped } from '../../api/payroll';
+import { useQuery as useCatalogQuery } from '@tanstack/react-query';
 import {
   ConfirmModal,
   EmptyState,
@@ -449,11 +450,29 @@ function LineModal({
   onClose: () => void;
   onSaved: (p: Payslip) => void;
 }) {
-  const options = section === 'B' ? B_COMPONENTS : ['Other'];
-  const initial = line?.component ?? options[0];
-  const [choice, setChoice] = useState(options.includes(initial) ? initial : '__custom');
-  const [custom, setCustom] = useState(options.includes(initial) ? '' : initial);
+  const catalog = useCatalogQuery({ queryKey: ['payroll', 'components'], queryFn: payrollApi.components });
+  const items = (section === 'B' ? catalog.data?.additions : catalog.data?.deductions) ?? [];
+  const options = items.map((i) => i.name);
+  const initial = line?.component ?? '';
+  const [choice, setChoice] = useState<string>(line ? '__custom' : '');
+  const [custom, setCustom] = useState(initial);
   const [amount, setAmount] = useState(line ? String(line.amount) : '');
+  // once the catalogue arrives: a known name selects itself, anything else stays typed
+  useEffect(() => {
+    if (!catalog.data) return;
+    if (line) {
+      if (options.includes(line.component)) {
+        setChoice(line.component);
+        setCustom('');
+      }
+    } else if (!choice) setChoice(options[0] ?? '__custom');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog.data]);
+  const pick = (v: string) => {
+    setChoice(v);
+    const usual = items.find((i) => i.name === v)?.amount;
+    if (usual && !line) setAmount(String(usual));
+  };
   const component = choice === '__custom' ? custom.trim() : choice;
 
   const save = useMutation({
@@ -486,13 +505,14 @@ function LineModal({
     >
       <div className="space-y-4">
         <Field label="Component">
-          <select className="input" value={choice} onChange={(e) => setChoice(e.target.value)}>
+          <select className="input" value={choice} onChange={(e) => pick(e.target.value)}>
             {options.map((o) => (
               <option key={o} value={o}>
                 {o}
+                {items.find((i) => i.name === o)?.amount ? ` (usually ${items.find((i) => i.name === o)!.amount!.toLocaleString('en-PK')})` : ''}
               </option>
             ))}
-            <option value="__custom">Something else</option>
+            <option value="__custom">Something else…</option>
           </select>
         </Field>
         {choice === '__custom' && (

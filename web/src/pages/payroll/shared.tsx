@@ -1,7 +1,7 @@
 /** Pieces shared by the payroll pages: the A + B − C ledger, pickers, salary form. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { departmentsList, payrollApi, people, type Skipped, type Structure } from '../../api/payroll';
+import { BASIC_KEY, departmentsList, payrollApi, people, splitGross, type Skipped, type Structure } from '../../api/payroll';
 import { Field, FormError, Modal, SipId, toast, useDebounced } from '../../components/ui';
 import { date, money, todayISO } from '../../lib/format';
 
@@ -148,18 +148,15 @@ export function MoneyInput({ value, onChange, id }: { value: string; onChange: (
 /* Add salary structure / increment                                     */
 /* ------------------------------------------------------------------ */
 
-const PARTS = [
-  ['basicSalary', 'Basic'],
-  ['houseRent', 'House rent'],
-  ['medicalAllowance', 'Medical'],
-  ['petrolAllowance', 'Petrol'],
-  ['otherAllowance', 'Other allowance'],
-] as const;
-type PartKey = (typeof PARTS)[number][0];
+type Part = { key: string; name: string; amount: string; percent: number | null };
+
+const NOTE_PICKS = ['New hire', 'Annual increment', 'Promotion', 'Probation confirmed', 'Correction'];
 
 /**
- * New hire's first salary or an increment. Edits never rewrite history:
- * every save is a new row from its effective date.
+ * New hire's first salary or an increment. HR types the gross; it is split by
+ * the section A percentages from Payroll rules (Basic takes the rounding), and
+ * any part can still be changed by hand, Basic absorbing the difference.
+ * Edits never rewrite history: every save is a new row from its effective date.
  */
 export function StructureModal({
   open,
@@ -174,24 +171,29 @@ export function StructureModal({
   current?: Structure | null;
 }) {
   const qc = useQueryClient();
+  const setup = useQuery({ queryKey: ['payroll', 'components'], queryFn: payrollApi.components, enabled: open });
   const [person, setPerson] = useState<{ sipId: string; name: string } | null>(employee ?? null);
   const [effectiveFrom, setEffectiveFrom] = useState(todayISO());
-  const [parts, setParts] = useState<Record<PartKey, string>>({ basicSalary: '', houseRent: '', medicalAllowance: '', petrolAllowance: '', otherAllowance: '' });
+  const [grossText, setGrossText] = useState('');
+  const [parts, setParts] = useState<Part[]>([]);
+  const [custom, setCustom] = useState(false);
   const [flags, setFlags] = useState({ pfApplicable: true, eobiApplicable: true, whtApplicable: true });
   const [note, setNote] = useState('');
+  const sectionA = setup.data?.sectionA ?? [];
+
+  const standard = (gross: number): Part[] => {
+    const pct = new Map(sectionA.map((c) => [c.key, c.percent]));
+    return splitGross(gross, sectionA).map((p) => ({ key: p.key, name: p.name, amount: String(p.amount), percent: pct.get(p.key) ?? null }));
+  };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !setup.data) return;
     setPerson(employee ?? null);
     setEffectiveFrom(todayISO());
-    setNote('');
-    setParts({
-      basicSalary: current ? String(current.basicSalary) : '',
-      houseRent: current ? String(current.houseRent) : '',
-      medicalAllowance: current ? String(current.medicalAllowance) : '',
-      petrolAllowance: current ? String(current.petrolAllowance) : '',
-      otherAllowance: current ? String(current.otherAllowance) : '',
-    });
+    setNote(current ? '' : 'New hire');
+    setGrossText(current ? String(current.grossSalary) : '');
+    setCustom(false);
+    setParts(standard(current?.grossSalary ?? 0));
     setFlags({
       pfApplicable: current?.pfApplicable ?? true,
       eobiApplicable: current?.eobiApplicable ?? true,
@@ -199,21 +201,44 @@ export function StructureModal({
     });
     // reset whenever the modal opens for someone
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, employee?.sipId, current?.id]);
+  }, [open, employee?.sipId, current?.id, setup.data]);
 
-  const n = (k: PartKey) => Number(parts[k] || 0);
-  const gross = PARTS.reduce((s, [k]) => s + n(k), 0);
+  const gross = Number(grossText || 0);
+  const amountOf = (p: Part) => Number(p.amount || 0);
+  const othersTotal = parts.filter((p) => p.key !== BASIC_KEY).reduce((n, p) => n + amountOf(p), 0);
+  const basic = gross - othersTotal;
+
+  const onGross = (v: string) => {
+    setGrossText(v);
+    const g = Number(v || 0);
+    if (!custom) setParts(standard(g));
+  };
+  const onPart = (i: number, v: string) => {
+    setCustom(true);
+    setParts((ps) => ps.map((p, j) => (j === i ? { ...p, amount: v } : p)));
+  };
+  const addPart = () => {
+    setCustom(true);
+    setParts((ps) => [...ps, { key: '', name: '', amount: '', percent: null }]);
+  };
+  const resetSplit = () => {
+    setCustom(false);
+    setParts(standard(gross));
+  };
+
+  const finalParts = parts.map((p) => (p.key === BASIC_KEY ? { ...p, amount: String(basic) } : p)).filter((p) => p.name.trim());
+  const names = finalParts.map((p) => p.name.trim().toLowerCase());
+  const dupe = names.some((n, i) => names.indexOf(n) !== i);
+  const problem =
+    !person ? 'Pick the employee' : gross <= 0 ? 'Type the gross salary' : basic <= 0 ? 'The other parts add up to more than the gross; lower them' : dupe ? 'Two parts have the same name' : null;
 
   const save = useMutation({
     mutationFn: () =>
       payrollApi.addStructure({
         sipId: person!.sipId,
         effectiveFrom,
-        basicSalary: n('basicSalary'),
-        houseRent: n('houseRent'),
-        medicalAllowance: n('medicalAllowance'),
-        petrolAllowance: n('petrolAllowance'),
-        otherAllowance: n('otherAllowance'),
+        grossSalary: gross,
+        components: finalParts.map((p) => ({ key: p.key || undefined, name: p.name.trim(), amount: Number(p.amount || 0) })),
         ...flags,
         note: note.trim() || undefined,
       }),
@@ -229,73 +254,148 @@ export function StructureModal({
       open={open}
       onClose={onClose}
       title={current ? 'Add increment' : 'Add salary'}
+      description="Type the gross; it splits into its parts by the percentages in Payroll rules"
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={!person || !n('basicSalary') || !effectiveFrom || save.isPending} onClick={() => save.mutate()}>
+          <button className="btn-primary" disabled={!!problem || !effectiveFrom || save.isPending} onClick={() => save.mutate()}>
             Save
           </button>
         </>
       }
     >
-      <div className="space-y-4">
-        {!employee && (
-          <Field label="Employee" required>
-            <PersonPicker value={person} onChange={setPerson} />
-          </Field>
-        )}
-        {current && (
-          <p className="text-sm text-ink-2">
-            Current gross <span className="num text-ink">{money(current.grossSalary)}</span> since {date(current.effectiveFrom)}. The new
-            amounts apply from the effective date; earlier months keep the old rate.
-          </p>
-        )}
-        <Field label="Effective from" required hint="A date inside a month splits that month into two rate periods">
-          <input type="date" className="input" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          {PARTS.map(([k, l]) => (
-            <Field key={k} label={l} required={k === 'basicSalary'}>
-              <MoneyInput value={parts[k]} onChange={(v) => setParts((p) => ({ ...p, [k]: v }))} />
+      {setup.isLoading ? (
+        <p className="text-sm text-ink-3">Loading the salary components…</p>
+      ) : (
+        <div className="space-y-4">
+          {!employee && (
+            <Field label="Employee" required>
+              <PersonPicker value={person} onChange={setPerson} />
             </Field>
-          ))}
-          <div>
-            <span className="mb-1.5 block text-sm text-ink-2">Gross, PKR</span>
-            <p className="num flex h-9 items-center justify-end rounded-lg bg-raised px-3 text-sm font-medium">
-              {money(gross)}
-              {current && gross !== current.grossSalary && (
-                <span className="ml-2 text-xs font-normal text-ink-3">
-                  {gross > current.grossSalary ? '+' : '−'}
-                  {money(Math.abs(gross - current.grossSalary))}
-                </span>
-              )}
+          )}
+          {current && (
+            <p className="text-sm text-ink-2">
+              Current gross <span className="num text-ink">{money(current.grossSalary)}</span> since {date(current.effectiveFrom)}. The new amounts apply from the
+              effective date; earlier months keep the old rate.
             </p>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Gross salary, PKR" required>
+              <input
+                className="input num text-right text-base font-medium"
+                inputMode="numeric"
+                autoFocus
+                value={grossText}
+                onChange={(e) => onGross(e.target.value.replace(/[^\d]/g, ''))}
+              />
+            </Field>
+            <Field label="Effective from" required hint="A date inside a month splits that month">
+              <input type="date" className="input" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} />
+            </Field>
           </div>
-        </div>
-        <div>
-          <span className="mb-1.5 block text-sm text-ink-2">Deductions that apply</span>
-          <div className="flex flex-wrap gap-4">
-            {(
-              [
-                ['pfApplicable', 'Provident fund'],
-                ['eobiApplicable', 'EOBI'],
-                ['whtApplicable', 'Withholding tax'],
-              ] as const
-            ).map(([k, l]) => (
-              <label key={k} className="inline-flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={flags[k]} onChange={(e) => setFlags((f) => ({ ...f, [k]: e.target.checked }))} />
-                {l}
-              </label>
-            ))}
+          {current && gross > 0 && gross !== current.grossSalary && (
+            <p className="num -mt-2 text-right text-xs text-ink-3">
+              {gross > current.grossSalary ? '+' : '−'}
+              {money(Math.abs(gross - current.grossSalary))} ({(((gross - current.grossSalary) / current.grossSalary) * 100).toFixed(1)}%)
+            </p>
+          )}
+
+          <div className="rounded-lg border border-line">
+            <div className="flex items-center justify-between border-b border-line px-3 py-2">
+              <span className="text-sm text-ink-2">Parts of the gross (section A)</span>
+              {custom ? (
+                <button type="button" className="text-xs text-brand hover:underline" onClick={resetSplit}>
+                  Use the standard split
+                </button>
+              ) : (
+                <span className="text-xs text-ink-3">Standard split</span>
+              )}
+            </div>
+            <div className="divide-y divide-line">
+              {parts.map((p, i) => (
+                <div key={i} className="flex items-center gap-3 px-3 py-1.5">
+                  {p.key === BASIC_KEY || p.percent !== null ? (
+                    <span className="flex-1 text-sm">
+                      {p.name}
+                      {p.percent !== null && <span className="num ml-2 text-xs text-ink-3">{p.percent}%</span>}
+                    </span>
+                  ) : (
+                    <input
+                      className="input h-8 flex-1"
+                      placeholder="Name, e.g. Fuel"
+                      value={p.name}
+                      list="a-component-names"
+                      onChange={(e) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+                    />
+                  )}
+                  {p.key === BASIC_KEY ? (
+                    <span className={`num w-32 text-right text-sm ${basic <= 0 && gross > 0 ? 'text-bad' : ''}`} title="Basic is what remains of the gross">
+                      {money(basic)}
+                    </span>
+                  ) : (
+                    <input className="input num h-8 w-32 text-right" inputMode="numeric" value={p.amount} onChange={(e) => onPart(i, e.target.value.replace(/[^\d]/g, ''))} />
+                  )}
+                  {p.key !== BASIC_KEY && p.percent === null ? (
+                    <button type="button" className="text-xs text-ink-3 hover:text-bad" aria-label="Remove" onClick={() => setParts((ps) => ps.filter((_, j) => j !== i))}>
+                      ✕
+                    </button>
+                  ) : (
+                    <span className="w-3" />
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t border-line px-3 py-2">
+              <button type="button" className="text-xs text-brand hover:underline" onClick={addPart}>
+                + Add a part for this person
+              </button>
+              <span className="num text-sm font-medium">{money(gross)}</span>
+            </div>
+            <datalist id="a-component-names">
+              {['Petrol', 'Fuel', 'Utilities', 'Conveyance', 'Mobile allowance', 'Special allowance'].map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
           </div>
+
+          <div>
+            <span className="mb-1.5 block text-sm text-ink-2">Deductions that apply</span>
+            <div className="flex flex-wrap gap-4">
+              {(
+                [
+                  ['pfApplicable', 'Provident fund'],
+                  ['eobiApplicable', 'EOBI'],
+                  ['whtApplicable', 'Withholding tax'],
+                ] as const
+              ).map(([k, l]) => (
+                <label key={k} className="inline-flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={flags[k]} onChange={(e) => setFlags((f) => ({ ...f, [k]: e.target.checked }))} />
+                  {l}
+                </label>
+              ))}
+            </div>
+          </div>
+          <Field label="Reason">
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {NOTE_PICKS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setNote(n)}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${note === n ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-2 hover:bg-raised'}`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Or type your own" />
+          </Field>
+          {problem && gross > 0 && <p className="text-sm text-warn">{problem}</p>}
+          <FormError message={save.error?.message ?? setup.error?.message} />
         </div>
-        <Field label="Note">
-          <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Annual increment, promotion, new hire" />
-        </Field>
-        <FormError message={save.error?.message} />
-      </div>
+      )}
     </Modal>
   );
 }

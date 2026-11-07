@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { payrollApi } from '../../api/payroll';
+import { partsOf, payrollApi } from '../../api/payroll';
 import { ApiError } from '../../lib/api';
 import { DetailList, EmptyState, ErrorState, ICON, Loading, StatusTag, Tag } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
@@ -46,11 +46,7 @@ export function EmployeeSalaryPanel({ sipId }: { sipId: string }) {
                 <DetailList
                   cols={3}
                   items={[
-                    { label: 'Basic', value: money(current.basicSalary), mono: true },
-                    { label: 'House rent', value: money(current.houseRent), mono: true },
-                    { label: 'Medical', value: money(current.medicalAllowance), mono: true },
-                    { label: 'Petrol', value: money(current.petrolAllowance), mono: true },
-                    { label: 'Other allowance', value: money(current.otherAllowance), mono: true },
+                    ...partsOf(current).map((p) => ({ label: p.name, value: money(p.amount), mono: true })),
                     { label: 'Deductions', value: <Flags s={current} /> },
                   ]}
                 />

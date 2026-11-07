@@ -11,6 +11,7 @@
  */
 import { addDays, daysBetweenInclusive, monthBounds, workingDaysBetween, type ISODate } from '../lib/dates.js';
 import type { PayrollSettings } from './settings.js';
+import { BASIC_KEY, componentsOf, type StructureComponent } from './salaryComponents.js';
 
 export interface EngineStructure {
   id: number;
@@ -24,6 +25,8 @@ export interface EngineStructure {
   pfApplicable: boolean;
   eobiApplicable: boolean;
   whtApplicable: boolean;
+  /** the row's section A components; absent or null = the five fixed columns above */
+  components?: StructureComponent[] | null;
 }
 
 /** Unpaid leave placed on specific days (when a caller has per-date data). */
@@ -201,14 +204,17 @@ export function computePayslip(input: EngineInput): EngineResult {
   /* A: rounded once, components rounded, remainder on Basic --------- */
   const grossA = Math.round(periods.reduce((n, p) => n + p.amount, 0));
   const byId = new Map(inForce.map((s) => [s.id, s]));
-  const compExact = (key: keyof EngineStructure) =>
-    periods.reduce((n, p) => n + (daysOfMonth > 0 ? ((byId.get(p.structureId)![key] as number) / daysOfMonth) * p.paidDays : 0), 0);
-  const others = [
-    { component: 'House rent', amount: Math.round(compExact('houseRent')) },
-    { component: 'Medical', amount: Math.round(compExact('medicalAllowance')) },
-    { component: 'Petrol', amount: Math.round(compExact('petrolAllowance')) },
-    { component: 'Other', amount: Math.round(compExact('otherAllowance')) },
-  ];
+  // every component's share of the paid days, by name, in the order the rows list them;
+  // older rows give Basic, House rent, Medical, Petrol, Other (the fixed columns)
+  const exact = new Map<string, number>();
+  for (const p of periods) {
+    const s = byId.get(p.structureId)!;
+    for (const c of componentsOf(s)) {
+      if (c.key === BASIC_KEY) continue;
+      exact.set(c.name, (exact.get(c.name) ?? 0) + (daysOfMonth > 0 ? (c.amount / daysOfMonth) * p.paidDays : 0));
+    }
+  }
+  const others = [...exact].map(([component, amount]) => ({ component, amount: Math.round(amount) }));
   const basic = grossA - others.reduce((n, l) => n + l.amount, 0);
   const lines: EngineLine[] = [];
   let order = 0;

@@ -71,6 +71,13 @@
       "when": 1793989474110,
       "tag": "0009_attendance",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794011624124,
+      "tag": "0010_salary-components",
+      "breakpoints": true
     }
   ]
 }

@@ -133,11 +133,56 @@ export interface Structure {
   petrolAllowance: number;
   otherAllowance: number;
   grossSalary: number;
+  /** section A components (name, amount); null on rows from before components existed */
+  components: StructureComponent[] | null;
   pfApplicable: boolean;
   eobiApplicable: boolean;
   whtApplicable: boolean;
   note: string | null;
   createdAt: string;
+}
+
+export interface StructureComponent {
+  key: string;
+  name: string;
+  amount: number;
+}
+
+export interface AComponent {
+  key: string;
+  name: string;
+  percent: number;
+}
+export interface CatalogItem {
+  name: string;
+  amount: number | null;
+}
+export interface SalaryComponentSettings {
+  sectionA: AComponent[];
+  additions: CatalogItem[];
+  deductions: CatalogItem[];
+}
+
+export const BASIC_KEY = 'basic';
+
+/** A row's components: its own, or the five fixed amounts of an older row (zeros left out). */
+export function partsOf(s: Structure): StructureComponent[] {
+  if (s.components && s.components.length) return s.components;
+  return [
+    { key: 'basic', name: 'Basic', amount: s.basicSalary },
+    { key: 'house_rent', name: 'House rent', amount: s.houseRent },
+    { key: 'medical', name: 'Medical', amount: s.medicalAllowance },
+    { key: 'petrol', name: 'Petrol', amount: s.petrolAllowance },
+    { key: 'other', name: 'Other allowance', amount: s.otherAllowance },
+  ].filter((c) => c.amount !== 0 || c.key === 'basic');
+}
+
+/** Same rule as the server: every part except Basic rounded, Basic takes the remainder. */
+export function splitGross(gross: number, sectionA: AComponent[]): StructureComponent[] {
+  const parts = sectionA.map((c) => ({ key: c.key, name: c.name, amount: c.key === BASIC_KEY ? 0 : Math.round((gross * c.percent) / 100) }));
+  const basic = parts.find((p) => p.key === BASIC_KEY);
+  if (basic) basic.amount = gross - parts.filter((p) => p.key !== BASIC_KEY).reduce((n, p) => n + p.amount, 0);
+  return parts;
 }
 
 export interface StructureHistoryRow extends Structure {
@@ -163,11 +208,13 @@ export interface StructureListRow extends EmployeeBrief {
 export interface NewStructure {
   sipId: string;
   effectiveFrom: string;
-  basicSalary: number;
-  houseRent: number;
-  medicalAllowance: number;
-  petrolAllowance: number;
-  otherAllowance: number;
+  grossSalary?: number;
+  components?: Array<{ key?: string; name: string; amount: number }>;
+  basicSalary?: number;
+  houseRent?: number;
+  medicalAllowance?: number;
+  petrolAllowance?: number;
+  otherAllowance?: number;
   pfApplicable: boolean;
   eobiApplicable: boolean;
   whtApplicable: boolean;
@@ -265,6 +312,8 @@ export const payrollApi = {
   structureHistory: (sipId: string) =>
     api<{ employee: EmployeeBrief; current: Structure | null; data: StructureHistoryRow[] }>(`/payroll/structures/${encodeURIComponent(sipId)}`),
   addStructure: (body: NewStructure) => api<Structure>('/payroll/structures', { method: 'POST', body }),
+  components: () => api<SalaryComponentSettings>('/payroll/components'),
+  saveComponents: (body: SalaryComponentSettings) => api<SalaryComponentSettings>('/payroll/components', { method: 'PUT', body }),
   deleteStructure: (id: number) => api<void>(`/payroll/structures/rows/${id}`, { method: 'DELETE' }),
 
   loans: (query: { search?: string; all?: boolean }) =>

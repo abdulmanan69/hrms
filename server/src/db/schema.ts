@@ -534,6 +534,13 @@ export const salaryStructures = pgTable(
     otherAllowance: integer('other_allowance').notNull().default(0),
     /** sum of the components above */
     grossSalary: integer('gross_salary').notNull(),
+    /**
+     * The section A components HR set up when this row was saved (name, amount);
+     * null on rows from before components existed, which pay from the columns
+     * above. When set, the columns above still hold Basic and the total
+     * (everything that is not a known column is summed into Other).
+     */
+    components: jsonb('components').$type<Array<{ key: string; name: string; amount: number }>>(),
     pfApplicable: boolean('pf_applicable').notNull().default(true),
     eobiApplicable: boolean('eobi_applicable').notNull().default(true),
     whtApplicable: boolean('wht_applicable').notNull().default(true),
