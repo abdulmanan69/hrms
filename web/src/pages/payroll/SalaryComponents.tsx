@@ -83,15 +83,15 @@ function Editor({ value }: { value: SalaryComponentSettings }) {
           <p className="mb-2 text-sm font-medium">
             A <span className="font-normal text-ink-2">· Parts of the gross</span>
           </p>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {a.map((c, i) => (
               <div key={i} className="flex items-center gap-2">
                 <div className="flex flex-col">
                   <button type="button" className="text-ink-3 hover:text-ink disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
-                    <ArrowUp size={12} />
+                    <ArrowUp size={14} strokeWidth={1.5} />
                   </button>
                   <button type="button" className="text-ink-3 hover:text-ink disabled:opacity-30" disabled={i === a.length - 1} onClick={() => move(i, 1)} aria-label="Move down">
-                    <ArrowDown size={12} />
+                    <ArrowDown size={14} strokeWidth={1.5} />
                   </button>
                 </div>
                 <input
@@ -111,7 +111,7 @@ function Editor({ value }: { value: SalaryComponentSettings }) {
                   <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-ink-3">%</span>
                 </div>
                 {c.key === BASIC_KEY ? (
-                  <span className="w-6 text-center text-[10px] text-ink-3" title="Basic stays: Provident Fund is worked out from it">
+                  <span className="num w-6 text-center text-[11px] text-ink-3" title="Basic stays: Provident Fund is worked out from it">
                     PF
                   </span>
                 ) : (
@@ -171,17 +171,21 @@ function ItemList({
 }) {
   return (
     <div>
-      <p className="mb-2 text-sm font-medium">
-        {title} <span className="font-normal text-ink-2">· {subtitle}</span>
-      </p>
-      <div className="space-y-1.5">
+      <div className="mb-2 flex items-baseline justify-between gap-2 pr-8">
+        <p className="text-sm font-medium">
+          {title} <span className="font-normal text-ink-2">· {subtitle}</span>
+        </p>
+        <span className="text-xs text-ink-3">Usual, PKR</span>
+      </div>
+      <div className="space-y-2">
         {items.map((it, i) => (
           <div key={i} className="flex items-center gap-2">
             <input className="input h-8 flex-1" value={it.name} placeholder={placeholder} onChange={(e) => set((xs) => xs.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
             <input
               className="input num h-8 w-24 text-right"
               inputMode="numeric"
-              placeholder="Usual"
+              placeholder="—"
+              aria-label={`Usual amount for ${it.name || 'this item'}`}
               title="Usual amount, filled in when picked (optional)"
               value={it.amount}
               onChange={(e) => set((xs) => xs.map((x, j) => (j === i ? { ...x, amount: e.target.value.replace(/[^\d]/g, '') } : x)))}

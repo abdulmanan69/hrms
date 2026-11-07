@@ -91,8 +91,8 @@ function Legend() {
   return (
     <div className="flex flex-wrap items-center gap-3 text-xs text-ink-3 sm:ml-auto">
       {LEGEND.map((s) => (
-        <span key={s} className="inline-flex items-center gap-1.5">
-          <span className={`inline-grid h-4 w-4 place-items-center rounded text-[10px] font-medium ${STATUS_CELL[s]}`}>{STATUS_MARK[s]}</span>
+        <span key={s} className="inline-flex items-center gap-2">
+          <span className={`inline-grid h-5 w-5 place-items-center rounded text-[11px] font-medium ${STATUS_CELL[s]}`}>{STATUS_MARK[s]}</span>
           {STATUS_LABEL[s]}
         </span>
       ))}
@@ -154,7 +154,7 @@ function GridView({ g, manage, onEdit }: { g: Grid; manage: boolean; onEdit: (ro
           <tbody>
             {g.data.map((r) => (
               <tr key={r.sipId} className="group">
-                <td className="sticky left-0 z-10 border-b border-line bg-surface px-4 py-1.5 group-hover:bg-raised">
+                <td className="sticky left-0 z-10 border-b border-line bg-surface px-4 py-2 group-hover:bg-raised">
                   <Link to={`/employees/${encodeURIComponent(r.sipId)}`} className="block truncate text-sm text-ink hover:underline">
                     {r.name}
                   </Link>

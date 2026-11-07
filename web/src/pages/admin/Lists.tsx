@@ -107,7 +107,7 @@ function ListCard({ name, title, meta, values, defaults }: { name: ListName; tit
       ) : (
         <ul className="divide-y divide-line" aria-label={title}>
           {values.map((v, i) => (
-            <li key={v} className="flex items-center gap-2 px-5 py-1.5">
+            <li key={v} className="flex min-h-11 items-center gap-2 px-5 py-2">
               {editing?.index === i ? (
                 <form
                   className="flex min-w-0 flex-1 items-center gap-1"

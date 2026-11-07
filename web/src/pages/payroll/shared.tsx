@@ -1,6 +1,7 @@
 /** Pieces shared by the payroll pages: the A + B − C ledger, pickers, salary form. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, X } from 'lucide-react';
 import { BASIC_KEY, departmentsList, payrollApi, people, splitGross, type Skipped, type Structure } from '../../api/payroll';
 import { Field, FormError, Modal, SipId, toast, useDebounced } from '../../components/ui';
 import { date, money, todayISO } from '../../lib/format';
@@ -315,7 +316,7 @@ export function StructureModal({
             </div>
             <div className="divide-y divide-line">
               {parts.map((p, i) => (
-                <div key={i} className="flex items-center gap-3 px-3 py-1.5">
+                <div key={i} className="flex min-h-11 items-center gap-3 px-3 py-2">
                   {p.key === BASIC_KEY || p.percent !== null ? (
                     <span className="flex-1 text-sm">
                       {p.name}
@@ -338,20 +339,20 @@ export function StructureModal({
                     <input className="input num h-8 w-32 text-right" inputMode="numeric" value={p.amount} onChange={(e) => onPart(i, e.target.value.replace(/[^\d]/g, ''))} />
                   )}
                   {p.key !== BASIC_KEY && p.percent === null ? (
-                    <button type="button" className="text-xs text-ink-3 hover:text-bad" aria-label="Remove" onClick={() => setParts((ps) => ps.filter((_, j) => j !== i))}>
-                      ✕
+                    <button type="button" className="icon-btn h-6 w-6" aria-label={`Remove ${p.name || 'part'}`} onClick={() => setParts((ps) => ps.filter((_, j) => j !== i))}>
+                      <X size={14} strokeWidth={1.5} />
                     </button>
                   ) : (
-                    <span className="w-3" />
+                    <span className="w-6" />
                   )}
                 </div>
               ))}
             </div>
             <div className="flex items-center justify-between border-t border-line px-3 py-2">
-              <button type="button" className="text-xs text-brand hover:underline" onClick={addPart}>
-                + Add a part for this person
+              <button type="button" className="btn-ghost btn-sm -ml-2" onClick={addPart}>
+                <Plus size={14} strokeWidth={1.5} /> Add a part for this person
               </button>
-              <span className="num text-sm font-medium">{money(gross)}</span>
+              <span className="num mr-9 text-sm font-medium">{money(gross)}</span>
             </div>
             <datalist id="a-component-names">
               {['Petrol', 'Fuel', 'Utilities', 'Conveyance', 'Mobile allowance', 'Special allowance'].map((n) => (
@@ -378,13 +379,13 @@ export function StructureModal({
             </div>
           </div>
           <Field label="Reason">
-            <div className="mb-2 flex flex-wrap gap-1.5">
+            <div className="mb-2 flex flex-wrap gap-2">
               {NOTE_PICKS.map((n) => (
                 <button
                   key={n}
                   type="button"
                   onClick={() => setNote(n)}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${note === n ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-2 hover:bg-raised'}`}
+                  className={`h-7 rounded-md border px-3 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ${note === n ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-2 hover:bg-raised'}`}
                 >
                   {n}
                 </button>
