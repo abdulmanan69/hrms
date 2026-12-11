@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Card, CardHead, ErrorState, Field, FormError, Loading, PageHeader, SipId, toast } from '../../components/ui';
 import { ApiError } from '../../lib/api';
-import { label, todayISO } from '../../lib/format';
+import { cnicInput, label, todayISO } from '../../lib/format';
 import { EMPLOYMENT_STATUSES, empKeys, employeesApi, type EmployeeDetail, type EmployeeInput, type EmploymentStatus } from '../../api/employees';
 import { useInvalidateEmployees } from './parts';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
@@ -240,8 +240,15 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
               <input className="input" {...bind('lastName')} />
             </Field>
             {showSensitive && (
-              <Field label="CNIC" error={err('cnic')} hint="12345-1234567-1. Needed before the record can go active">
-                <input className="input num" inputMode="numeric" placeholder="35202-1234567-1" {...bind('cnic')} />
+              <Field label="CNIC" error={err('cnic')} hint="13 digits, the dashes are added for you. Needed before the record can go active">
+                <input
+                  className="input num"
+                  inputMode="numeric"
+                  maxLength={15}
+                  placeholder="35202-1234567-1"
+                  value={f.cnic}
+                  onChange={(e) => setF((x) => ({ ...x, cnic: cnicInput(e.target.value) }))}
+                />
               </Field>
             )}
             {showSensitive && (

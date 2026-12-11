@@ -3,15 +3,19 @@ import { api, downloadUrl, upload, type Paged } from '../lib/api';
 
 export type EmployeeStatus = 'pending' | 'active' | 'inactive';
 export type EmploymentStatus = 'probation' | 'contractual' | 'permanent';
-export type DocumentType = 'resume' | 'cnic' | 'offer_letter' | 'contract' | 'other';
+export type DocumentType = 'resume' | 'cnic' | 'cnic_back' | 'offer_letter' | 'contract' | 'increment_letter' | 'warning_letter' | 'other';
 
 export const EMPLOYMENT_STATUSES: EmploymentStatus[] = ['probation', 'contractual', 'permanent'];
-export const DOCUMENT_TYPES: DocumentType[] = ['cnic', 'contract', 'offer_letter', 'resume', 'other'];
+export const DOCUMENT_TYPES: DocumentType[] = ['resume', 'cnic', 'cnic_back', 'offer_letter', 'contract', 'increment_letter', 'warning_letter', 'other'];
+/** 'cnic' is the front side: it is the copy an employee needs on file to go active */
 export const DOCUMENT_LABELS: Record<DocumentType, string> = {
-  cnic: 'CNIC copy',
-  contract: 'Signed contract',
+  resume: 'CV',
+  cnic: 'CNIC front side',
+  cnic_back: 'CNIC back side',
   offer_letter: 'Offer letter',
-  resume: 'Resume',
+  contract: 'Contract letter',
+  increment_letter: 'Increment letter',
+  warning_letter: 'Warning letter',
   other: 'Other',
 };
 

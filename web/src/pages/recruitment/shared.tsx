@@ -25,7 +25,7 @@ import {
   type Stage,
 } from '../../api/recruitment';
 import { ApiError } from '../../lib/api';
-import { date, initials, label, todayISO } from '../../lib/format';
+import { cnicInput, date, initials, label, todayISO } from '../../lib/format';
 import { Field, FormError, Modal, Segmented, SipId, toast } from '../../components/ui';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
@@ -704,7 +704,7 @@ export function HireModal({
             </select>
           </Field>
           <Field label="CNIC" hint="Optional now, needed to activate">
-            <input className="input num" value={f.cnic ?? ''} onChange={(e) => set('cnic', e.target.value)} placeholder="35202-1234567-1" />
+            <input className="input num" inputMode="numeric" maxLength={15} value={f.cnic ?? ''} onChange={(e) => set('cnic', cnicInput(e.target.value))} placeholder="35202-1234567-1" />
           </Field>
         </div>
         {fromOffer && (

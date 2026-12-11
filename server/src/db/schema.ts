@@ -91,7 +91,7 @@ export type EmploymentStatus = (typeof EMPLOYMENT_STATUSES)[number];
 export const EMPLOYEE_STATUSES = ['pending', 'active', 'inactive'] as const;
 export type EmployeeStatus = (typeof EMPLOYEE_STATUSES)[number];
 
-export const DOCUMENT_TYPES = ['resume', 'cnic', 'offer_letter', 'contract', 'other'] as const;
+export const DOCUMENT_TYPES = ['resume', 'cnic', 'cnic_back', 'offer_letter', 'contract', 'increment_letter', 'warning_letter', 'other'] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 /** Required before an employee can be activated */
 export const REQUIRED_DOCUMENTS: DocumentType[] = ['cnic', 'contract'];

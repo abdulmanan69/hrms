@@ -42,11 +42,11 @@ export interface StructureComponent {
 export const BASIC_KEY = 'basic';
 
 export const DEFAULT_SALARY_COMPONENTS: SalaryComponentSettings = {
-  // Medical at 10% of basic: the usual tax-exempt limit in Pakistan
+  // House rent 30% and Medical 10% of the gross; Basic is what is left (60%)
   sectionA: [
-    { key: BASIC_KEY, name: 'Basic', percent: 66.67 },
-    { key: 'house_rent', name: 'House rent', percent: 26.67 },
-    { key: 'medical', name: 'Medical', percent: 6.66 },
+    { key: BASIC_KEY, name: 'Basic', percent: 60 },
+    { key: 'house_rent', name: 'House rent', percent: 30 },
+    { key: 'medical', name: 'Medical', percent: 10 },
   ],
   additions: [
     { name: 'Overtime', amount: null },

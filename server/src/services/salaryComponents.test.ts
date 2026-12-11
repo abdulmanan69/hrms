@@ -33,13 +33,13 @@ const base = {
 
 describe('salary components', () => {
   it('splits a gross by percentage and the parts add up exactly', () => {
-    const parts = splitGross(85_000, A);
+    const parts = splitGross(75_000, A);
     expect(parts.map((p) => [p.name, p.amount])).toEqual([
-      ['Basic', 56_669],
-      ['House rent', 22_670],
-      ['Medical', 5_661],
+      ['Basic', 45_000],
+      ['House rent', 22_500],
+      ['Medical', 7_500],
     ]);
-    expect(parts.reduce((n, p) => n + p.amount, 0)).toBe(85_000);
+    expect(parts.reduce((n, p) => n + p.amount, 0)).toBe(75_000);
     for (const g of [1, 33_333, 99_999, 1_234_567]) expect(splitGross(g, A).reduce((n, p) => n + p.amount, 0)).toBe(g);
   });
 
@@ -58,7 +58,7 @@ describe('salary components', () => {
   it('fills the old columns from components, extras into Other', () => {
     const comps = [...splitGross(60_000, A), { key: 'fuel', name: 'Fuel', amount: 4_000 }];
     const l = legacyColumns(comps);
-    expect(l.basicSalary).toBe(40_002);
+    expect(l.basicSalary).toBe(36_000);
     expect(l.otherAllowance).toBe(4_000);
     expect(l.petrolAllowance).toBe(0);
   });
@@ -68,9 +68,9 @@ describe('salary components', () => {
     const r = computePayslip({ ...base, structures: [row(1, '2025-01-01', comps)] });
     const a = r.lines.filter((l) => l.section === 'A');
     expect(a.map((l) => [l.component, l.amount])).toEqual([
-      ['Basic', 40_002],
-      ['House rent', 16_002],
-      ['Medical', 3_996],
+      ['Basic', 36_000],
+      ['House rent', 18_000],
+      ['Medical', 6_000],
       ['Fuel', 4_000],
     ]);
     expect(r.grossA).toBe(64_000);

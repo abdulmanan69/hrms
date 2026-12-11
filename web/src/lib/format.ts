@@ -102,3 +102,11 @@ export function sentWhen(iso: string | null | undefined): string {
   if (r === 'Yesterday') return 'yesterday';
   return /^\d/.test(r) ? 'today' : `on ${r}`;
 }
+
+/** A CNIC as it is typed: digits only, dashes put in as 12345-1234567-1. */
+export function cnicInput(raw: string): string {
+  const d = raw.replace(/\D/g, '').slice(0, 13);
+  if (d.length <= 5) return d;
+  if (d.length <= 12) return `${d.slice(0, 5)}-${d.slice(5)}`;
+  return `${d.slice(0, 5)}-${d.slice(5, 12)}-${d.slice(12)}`;
+}

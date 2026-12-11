@@ -475,8 +475,11 @@ function joinWords(xs: string[]): string {
 export const DOC_PHRASE: Record<DocumentType, string> = {
   resume: 'a resume',
   cnic: 'a CNIC copy',
+  cnic_back: 'the back side of a CNIC',
   offer_letter: 'an offer letter',
   contract: 'a signed contract',
+  increment_letter: 'an increment letter',
+  warning_letter: 'a warning letter',
   other: 'a document',
 };
 
