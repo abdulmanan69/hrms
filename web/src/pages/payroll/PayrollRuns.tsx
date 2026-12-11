@@ -65,9 +65,9 @@ export function PayrollRuns() {
                   <th className="th">Month</th>
                   <th className="th">Status</th>
                   <th className="th text-right">Payslips</th>
-                  <th className="th text-right">A gross earned</th>
-                  <th className="th text-right">B additions</th>
-                  <th className="th text-right">C deductions</th>
+                  <th className="th text-right">Gross earned</th>
+                  <th className="th text-right">Additions</th>
+                  <th className="th text-right">Deductions</th>
                   <th className="th text-right">Net, PKR</th>
                 </tr>
               </thead>
@@ -126,10 +126,16 @@ function CreateRunModal({ suggested, onClose }: { suggested: string; onClose: ()
           </>
         }
       >
-        <p className="text-sm text-ink-2">
-          <span className="num text-ink">{result.run.headcount}</span> payslips computed in draft, net{' '}
-          <span className="num text-ink">{money(result.run.totalNet)}</span> PKR.
-        </p>
+        {result.run.headcount === 0 ? (
+          <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+            Nobody got a payslip. Only active employees with a salary are included: activate them and add their salary, then press Recompute on the run.
+          </p>
+        ) : (
+          <p className="text-sm text-ink-2">
+            <span className="num text-ink">{result.run.headcount}</span> payslips computed in draft, net{' '}
+            <span className="num text-ink">{money(result.run.totalNet)}</span> PKR.
+          </p>
+        )}
         {result.negative.length > 0 && (
           <p className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">
             Net pay is negative for {result.negative.map((n) => n.name).join(', ')}

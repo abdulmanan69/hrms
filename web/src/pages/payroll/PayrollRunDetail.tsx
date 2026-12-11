@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, ExternalLink, FileDown, Landmark, Pencil, RotateCcw, RefreshCw, Trash2, X } from 'lucide-react';
 import { payrollApi, type Payslip, type PayslipLine, type Run, type Skipped } from '../../api/payroll';
-import { useQuery as useCatalogQuery } from '@tanstack/react-query';
 import {
   ConfirmModal,
   EmptyState,
@@ -187,7 +186,7 @@ export function PayrollRunDetail() {
             <SearchInput value={search} onChange={setSearch} placeholder="Search name or SIP ID" className="w-full max-w-xs" />
           </div>
           {payslips.length === 0 ? (
-            <EmptyState bare title="No payslips in this run" hint="Add salary structures for active employees, then recompute" />
+            <EmptyState bare title="No payslips in this run" hint="Only active employees with a salary get a payslip. Activate them and add their salary, then press Recompute" />
           ) : rows.length === 0 ? (
             <EmptyState bare title="No one matches" hint="Try another name or SIP ID" />
           ) : (
@@ -197,10 +196,10 @@ export function PayrollRunDetail() {
                   <tr>
                     <th className="th">Employee</th>
                     <th className="th text-right">Paid days</th>
-                    <th className="th text-right">A</th>
-                    <th className="th text-right">B</th>
-                    <th className="th text-right">C</th>
-                    <th className="th text-right">Net</th>
+                    <th className="th text-right">Gross earned</th>
+                    <th className="th text-right">Additions</th>
+                    <th className="th text-right">Deductions</th>
+                    <th className="th text-right">Net, PKR</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -450,7 +449,7 @@ function LineModal({
   onClose: () => void;
   onSaved: (p: Payslip) => void;
 }) {
-  const catalog = useCatalogQuery({ queryKey: ['payroll', 'components'], queryFn: payrollApi.components });
+  const catalog = useQuery({ queryKey: ['payroll', 'components'], queryFn: payrollApi.components });
   const items = (section === 'B' ? catalog.data?.additions : catalog.data?.deductions) ?? [];
   const options = items.map((i) => i.name);
   const initial = line?.component ?? '';
