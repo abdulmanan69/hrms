@@ -141,6 +141,7 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
   const [f, setF] = useState<FormState>(existing ? fromEmployee(existing) : EMPTY);
   const showSensitive = existing ? existing.sensitiveVisible : true;
   const bankSaver = useSaveToList('banks');
+  const citySaver = useSaveToList('cities');
 
   const depts = useQuery({ queryKey: empKeys.departments, queryFn: employeesApi.departments });
   const desigs = useQuery({ queryKey: empKeys.designations, queryFn: employeesApi.designations });
@@ -171,6 +172,7 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
     },
     onSuccess: (emp) => {
       if (showSensitive) bankSaver.commit(f.bankName);
+      citySaver.commit(f.city);
       invalidate();
       toast(existing ? 'Changes saved' : `Added ${emp.name} as SIP ${emp.sipId}`);
       navigate(`/employees/${emp.sipId}`);
@@ -276,12 +278,23 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
             <Field label="Address line 2" error={err('address2')}>
               <input className="input" {...bind('address2')} />
             </Field>
-            <Field label="City" error={err('city')}>
-              <input className="input" {...bind('city')} />
-            </Field>
-            <Field label="State or province" error={err('state')}>
-              <input className="input" {...bind('state')} />
-            </Field>
+            <PickOrType
+              list="cities"
+              label="City"
+              otherPlaceholder="City name"
+              error={err('city')}
+              value={f.city}
+              onChange={(v) => setF((x) => ({ ...x, city: v }))}
+              saver={citySaver}
+            />
+            <PickOrType
+              list="provinces"
+              label="State or province"
+              otherPlaceholder="State or province name"
+              error={err('state')}
+              value={f.state}
+              onChange={(v) => setF((x) => ({ ...x, state: v }))}
+            />
             <Field label="Postal code" error={err('postalCode')} hint="Kept exactly as typed, leading zeros included">
               <input className="input num" {...bind('postalCode')} />
             </Field>

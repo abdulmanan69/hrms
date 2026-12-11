@@ -17,6 +17,8 @@ const LISTS: Array<{ name: ListName; title: string; meta: string }> = [
   { name: 'saleVoidReasons', title: 'Sale void reasons', meta: 'Why a sale no longer counts, picked when voiding a sale' },
   { name: 'attendanceNotes', title: 'Attendance notes', meta: 'Why a day differs from the dialer, picked when setting a day by hand' },
   { name: 'loanPurposes', title: 'Loan purposes', meta: 'What a loan or advance is for' },
+  { name: 'cities', title: 'Cities', meta: 'Picked in the address of an employee or a candidate' },
+  { name: 'provinces', title: 'Provinces', meta: 'Picked in the address of an employee or a candidate' },
 ];
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);

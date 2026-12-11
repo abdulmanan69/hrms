@@ -9,7 +9,9 @@ export type ListName =
   | 'banks'
   | 'saleVoidReasons'
   | 'attendanceNotes'
-  | 'loanPurposes';
+  | 'loanPurposes'
+  | 'cities'
+  | 'provinces';
 
 export type Lists = Record<ListName, string[]>;
 

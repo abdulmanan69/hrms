@@ -198,12 +198,15 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
                 <option value="United States" />
               </datalist>
             </Field>
-            <Field label="City">
-              <input className="input" value={f.city} onChange={set('city')} />
-            </Field>
-            <Field label={country.state}>
-              <input className="input" value={f.state} onChange={set('state')} />
-            </Field>
+            <PickOrType list="cities" label="City" otherPlaceholder="City name" value={f.city} onChange={(v) => setF((x) => ({ ...x, city: v }))} />
+            {/* the province list is Pakistan's; any other country keeps a text box */}
+            {f.country.trim() === '' || f.country.trim() === 'Pakistan' ? (
+              <PickOrType list="provinces" label={country.state} otherPlaceholder="Province name" value={f.state} onChange={(v) => setF((x) => ({ ...x, state: v }))} />
+            ) : (
+              <Field label={country.state}>
+                <input className="input" value={f.state} onChange={set('state')} />
+              </Field>
+            )}
             <Field label={country.postal} hint={country.postalHint}>
               <input className="input num" inputMode="text" value={f.postalCode} onChange={set('postalCode')} />
             </Field>

@@ -17,6 +17,8 @@ export const LIST_NAMES = [
   'saleVoidReasons',
   'attendanceNotes',
   'loanPurposes',
+  'cities',
+  'provinces',
 ] as const;
 
 export type ListName = (typeof LIST_NAMES)[number];
@@ -93,6 +95,28 @@ export const DEFAULT_LISTS: ListSettings = {
   saleVoidReasons: ['Cancelled by the customer', 'Chargeback', 'Duplicate entry', 'Wrong agent credited', 'Test sale', 'Rejected by compliance'],
   attendanceNotes: ['Field visit', 'Dialer outage', 'Training', 'Work from home', 'Official meeting', 'Medical', 'Short leave approved'],
   loanPurposes: ['Salary advance', 'Medical', 'Family emergency', 'Education', 'Marriage', 'House rent'],
+  cities: [
+    'Lahore',
+    'Karachi',
+    'Islamabad',
+    'Rawalpindi',
+    'Faisalabad',
+    'Multan',
+    'Gujranwala',
+    'Sialkot',
+    'Peshawar',
+    'Quetta',
+    'Hyderabad',
+    'Bahawalpur',
+    'Sargodha',
+    'Sheikhupura',
+    'Kasur',
+    'Okara',
+    'Sahiwal',
+    'Gujrat',
+    'Abbottabad',
+  ],
+  provinces: ['Punjab', 'Sindh', 'Khyber Pakhtunkhwa', 'Balochistan', 'Islamabad Capital Territory', 'Azad Jammu and Kashmir', 'Gilgit-Baltistan'],
 };
 
 /**
@@ -107,6 +131,8 @@ export const LIST_MANAGERS: Record<ListName, Permission> = {
   saleVoidReasons: 'sales.manage',
   attendanceNotes: 'attendance.manage',
   loanPurposes: 'payroll.manage',
+  cities: 'employees.manage',
+  provinces: 'employees.manage',
 };
 
 export function isListName(v: string): v is ListName {
