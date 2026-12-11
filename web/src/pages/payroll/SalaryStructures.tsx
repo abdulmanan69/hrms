@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
-import { payrollApi, type StructureListRow } from '../../api/payroll';
+import { payrollApi, type Structure, type StructureListRow } from '../../api/payroll';
 import {
   EmptyState,
   ErrorState,
@@ -158,6 +158,18 @@ export function SalaryStructures() {
   );
 }
 
+/** A salary row's parts by name: its own components, or the filled fixed columns of an older row. */
+function partsOf(s: Structure): Array<{ name: string; amount: number }> {
+  if (s.components && s.components.length) return s.components;
+  return [
+    { name: 'Basic', amount: s.basicSalary },
+    { name: 'House rent', amount: s.houseRent },
+    { name: 'Medical', amount: s.medicalAllowance },
+    { name: 'Petrol', amount: s.petrolAllowance },
+    { name: 'Other', amount: s.otherAllowance },
+  ].filter((p, i) => i === 0 || p.amount > 0);
+}
+
 function HistoryModal({ row, onClose }: { row: StructureListRow; onClose: () => void }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -197,11 +209,7 @@ function HistoryModal({ row, onClose }: { row: StructureListRow; onClose: () => 
             <thead>
               <tr>
                 <th className="th">From</th>
-                <th className="th text-right">Basic</th>
-                <th className="th text-right">House rent</th>
-                <th className="th text-right">Medical</th>
-                <th className="th text-right">Petrol</th>
-                <th className="th text-right">Other</th>
+                <th className="th">Parts of the gross</th>
                 <th className="th text-right">Gross</th>
                 <th className="th">Deductions</th>
                 <th className="th" />
@@ -218,11 +226,15 @@ function HistoryModal({ row, onClose }: { row: StructureListRow; onClose: () => 
                     </span>
                     {s.note && <p className="mt-0.5 text-xs text-ink-3">{s.note}</p>}
                   </td>
-                  <td className="td num text-right">{money(s.basicSalary)}</td>
-                  <td className="td num text-right text-ink-2">{money(s.houseRent)}</td>
-                  <td className="td num text-right text-ink-2">{money(s.medicalAllowance)}</td>
-                  <td className="td num text-right text-ink-2">{money(s.petrolAllowance)}</td>
-                  <td className="td num text-right text-ink-2">{money(s.otherAllowance)}</td>
+                  <td className="td">
+                    <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm">
+                      {partsOf(s).map((p) => (
+                        <span key={p.name} className="whitespace-nowrap">
+                          <span className="text-ink-3">{p.name}</span> <span className="num">{money(p.amount)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </td>
                   <td className="td num text-right font-medium">{money(s.grossSalary)}</td>
                   <td className="td">
                     <Flags s={s} />
