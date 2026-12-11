@@ -925,13 +925,16 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
         entryDate: isoDate,
         note: z.string().trim().max(300).optional(),
       })
-      .refine((b) => b.installment <= b.amount, { path: ['installment'], message: 'The installment cannot exceed the amount' })
       .parse(req.body);
     const row = await db.transaction(async (tx) => {
       const [emp] = await tx.select().from(employees).where(eq(employees.sipId, body.sipId)).for('update');
       if (!emp) throw new NotFoundError('Employee not found');
       if (emp.status === 'inactive') throw new ValidationError('This employee is inactive');
       const pos = await loanPosition(tx, body.sipId);
+      // the installment recovers the whole balance, what was owed before included
+      if (body.installment > pos.balance + body.amount) {
+        throw new ValidationError('The installment cannot exceed what is owed');
+      }
       const [created] = await tx
         .insert(loansAdvances)
         .values({

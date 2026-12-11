@@ -200,13 +200,43 @@ function GiveModal({ employee, onClose }: { employee: { sipId: string; name: str
   const [person, setPerson] = useState(employee);
   const [type, setType] = useState<'loan' | 'advance'>('loan');
   const [amount, setAmount] = useState('');
+  const [months, setMonths] = useState('');
   const [installment, setInstallment] = useState('');
   const [entryDate, setEntryDate] = useState(todayISO());
   const [note, setNote] = useState('');
   const saver = useSaveToList('loanPurposes');
+  // what this person still owes, so a second loan is given knowingly
+  const owed = useQuery({
+    queryKey: ['payroll', 'loan', person?.sipId],
+    queryFn: () => payrollApi.loanLedger(person!.sipId),
+    enabled: !!person,
+  });
+
+  const amountN = Number(amount) || 0;
+  const balance = owed.data?.balance ?? 0;
+  // An advance comes back in one go from the next salary; a loan in installments.
+  // Someone who already owes has one installment for the whole balance, so it is asked for either way.
+  const oneGo = type === 'advance' && balance <= 0;
+  const installmentN = oneGo ? amountN : Number(installment) || 0;
+  const tooBig = amountN > 0 && installmentN > amountN + Math.max(balance, 0);
+  const perMonth = (amt: number, m: number) => (amt > 0 && m > 0 ? String(Math.ceil(amt / m)) : '');
+
+  const changeAmount = (v: string) => {
+    setAmount(v);
+    if (Number(months)) setInstallment(perMonth(Number(v) || 0, Number(months)));
+  };
+  const changeMonths = (v: string) => {
+    const m = v.replace(/\D/g, '').slice(0, 3);
+    setMonths(m);
+    if (Number(m)) setInstallment(perMonth(amountN, Number(m)));
+  };
+  const changeInstallment = (v: string) => {
+    setInstallment(v);
+    setMonths(amountN > 0 && Number(v) > 0 ? String(Math.ceil(amountN / Number(v))) : '');
+  };
+
   const save = useMutation({
-    mutationFn: () =>
-      payrollApi.giveLoan({ sipId: person!.sipId, type, amount: Number(amount), installment: Number(installment), entryDate, note: note.trim() || undefined }),
+    mutationFn: () => payrollApi.giveLoan({ sipId: person!.sipId, type, amount: amountN, installment: installmentN, entryDate, note: note.trim() || undefined }),
     onSuccess: () => {
       saver.commit(note);
       toast(type === 'loan' ? 'Loan recorded' : 'Advance recorded');
@@ -214,7 +244,6 @@ function GiveModal({ employee, onClose }: { employee: { sipId: string; name: str
       onClose();
     },
   });
-  const months = Number(amount) && Number(installment) ? Math.ceil(Number(amount) / Number(installment)) : null;
 
   return (
     <Modal
@@ -226,32 +255,61 @@ function GiveModal({ employee, onClose }: { employee: { sipId: string; name: str
           <button className="btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={!person || !Number(amount) || !Number(installment) || save.isPending} onClick={() => save.mutate()}>
+          <button className="btn-primary" disabled={!person || !amountN || !installmentN || tooBig || save.isPending} onClick={() => save.mutate()}>
             Save
           </button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Employee" required>
+        <Field
+          label="Employee"
+          required
+          hint={
+            person && balance > 0
+              ? `Already owes ${money(balance)} PKR at ${money(owed.data?.installment ?? 0)} a month. This is added to it, and the installment below replaces the old one`
+              : undefined
+          }
+        >
           <PersonPicker value={person} onChange={setPerson} />
         </Field>
-        <Segmented
-          value={type}
-          onChange={setType}
-          options={[
-            { value: 'loan', label: 'Loan' },
-            { value: 'advance', label: 'Advance' },
-          ]}
-        />
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Amount, PKR" required>
-            <MoneyInput value={amount} onChange={setAmount} />
-          </Field>
-          <Field label="Monthly installment" required hint={months ? `About ${months} months` : 'Deducted in each payroll run'}>
-            <MoneyInput value={installment} onChange={setInstallment} />
-          </Field>
+        <div>
+          <Segmented
+            value={type}
+            onChange={setType}
+            options={[
+              { value: 'loan', label: 'Loan' },
+              { value: 'advance', label: 'Advance' },
+            ]}
+          />
+          <p className="mt-1.5 text-xs text-ink-3">
+            {type === 'loan'
+              ? 'Paid back in monthly installments from salary'
+              : oneGo
+                ? 'Taken back in full from the next salary'
+                : 'Added to what they already owe; set the installment for the whole balance'}
+          </p>
         </div>
+        {!oneGo ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Field label="Amount, PKR" required className="col-span-2 sm:col-span-1">
+              <MoneyInput value={amount} onChange={changeAmount} />
+            </Field>
+            <Field label="Months to repay">
+              <input className="input num text-right" inputMode="numeric" value={months} onChange={(e) => changeMonths(e.target.value)} />
+            </Field>
+            <Field label="Monthly installment" required error={tooBig ? 'More than what is owed' : null}>
+              <MoneyInput value={installment} onChange={changeInstallment} />
+            </Field>
+            <p className="col-span-2 -mt-1 text-xs text-ink-3 sm:col-span-3">
+              Type the months or the installment; the other is worked out. The installment is deducted in each payroll run
+            </p>
+          </div>
+        ) : (
+          <Field label="Amount, PKR" required hint={amountN ? `${money(amountN)} PKR is deducted in the next payroll run` : 'Deducted in the next payroll run'}>
+            <MoneyInput value={amount} onChange={changeAmount} />
+          </Field>
+        )}
         <Field label="Date given">
           <input type="date" className="input" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
         </Field>
