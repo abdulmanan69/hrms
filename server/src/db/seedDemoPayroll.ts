@@ -20,7 +20,12 @@ function monthsBack(fromMonth: string, n: number): string[] {
   return out;
 }
 
-export async function seedDemoPayroll(monthCount = 12): Promise<void> {
+/**
+ * `onlyStaff`: when the company also holds real people, a run that would pay
+ * anyone outside this set is left in draft instead of being approved and paid,
+ * and nobody's notifications are touched.
+ */
+export async function seedDemoPayroll(monthCount = 12, onlyStaff?: Set<string>): Promise<void> {
   const current = todayISO().slice(0, 7);
   const months = monthsBack(current, monthCount);
   const actor = { userId: null };
@@ -44,7 +49,8 @@ export async function seedDemoPayroll(monthCount = 12): Promise<void> {
       const [row] = await tx.select().from(payrollRuns).where(eq(payrollRuns.id, run.id));
       await computeRun(tx, row);
 
-      if (month < current) {
+      const mixed = !!onlyStaff && slips.some((s) => !onlyStaff.has(s.sipId));
+      if (month < current && !mixed) {
         await approveRun(tx, run.id, actor);
         await markRunPaid(tx, run.id, actor);
         // back-date the run so history reads naturally
@@ -53,7 +59,7 @@ export async function seedDemoPayroll(monthCount = 12): Promise<void> {
       }
     }
     // the demo employee keeps only the latest "payslip ready" notice unread
-    await tx.execute(
+    if (!onlyStaff) await tx.execute(
       sql`update notifications set read_at = now() where read_at is null and id not in (select max(id) from notifications group by user_id)`,
     );
   });

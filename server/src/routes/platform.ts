@@ -13,6 +13,7 @@ import { hashPassword } from '../lib/crypto.js';
 import { writeAudit } from '../lib/audit.js';
 import { invalidateAuthCache } from '../auth/session.js';
 import { setupCompany } from '../services/companySetup.js';
+import { loadDemoIntoCompany } from '../db/seedDemo.js';
 import { getSetting, setSetting } from '../services/settings.js';
 
 function requireSuperAdmin(req: FastifyRequest): void {
@@ -90,6 +91,18 @@ export async function platformRoutes(app: FastifyInstance): Promise<void> {
       throw err;
     }
     return reply.status(201).send(company);
+  });
+
+  /**
+   * Loads the demo set (people, salaries, a year of payroll, loans, leave,
+   * candidates) into one company, next to whatever it already holds. Every
+   * demo record is marked "Demo data"; real staff are not touched and nothing
+   * is sent to other systems. Refused when the company already has demo data.
+   */
+  app.post('/companies/:id/demo', opts, async (req) => {
+    requireSuperAdmin(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    return loadDemoIntoCompany(id);
   });
 
   app.patch('/companies/:id', opts, async (req) => {

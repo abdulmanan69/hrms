@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import type { DbOrTx } from '../db/client.js';
 import { auditTrail, notifications } from '../db/schema.js';
 import { emitEvent } from '../services/events.js';
+import { isQuiet } from './quiet.js';
 
 export interface AuditEntry {
   /** verb, e.g. 'create', 'update', 'stage_change', 'approve', 'deactivate' */
@@ -70,6 +71,6 @@ export async function notify(
   n: { title: string; body?: string; link?: string },
 ): Promise<void> {
   const ids = [...new Set(userIds.filter((x): x is number => typeof x === 'number'))];
-  if (ids.length === 0) return;
+  if (ids.length === 0 || isQuiet()) return;
   await tx.insert(notifications).values(ids.map((userId) => ({ userId, title: n.title, body: n.body ?? null, link: n.link ?? null })));
 }

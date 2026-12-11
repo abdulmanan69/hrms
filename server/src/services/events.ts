@@ -12,6 +12,7 @@
 import type { DbOrTx } from '../db/client.js';
 import { employeeLinks, events, webhookDeliveries, webhooks } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
+import { isQuiet } from '../lib/quiet.js';
 
 const PAST: Record<string, string> = {
   create: 'created',
@@ -110,7 +111,7 @@ export interface EmitInput {
 /** Writes the event and a pending delivery for every matching webhook. Same transaction as the change. */
 export async function emitEvent(tx: DbOrTx, e: EmitInput): Promise<void> {
   const type = eventType(e.entity, e.action);
-  if (!type) return;
+  if (!type || isQuiet()) return;
   // events about a person carry that person's accounts in other systems, so a
   // receiver like VICIdial can act on its own agent without another lookup
   const after = (e.after ?? {}) as Record<string, unknown>;

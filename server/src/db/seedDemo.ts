@@ -12,13 +12,16 @@
  *   employee@<domain>      Employee self-service (linked)
  *   consultant@hrpartners.pk  Finance in both companies: sign-in asks which one
  */
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { hashPassword } from '../lib/crypto.js';
 import { addDays, todayISO, workingDaysBetween } from '../lib/dates.js';
 import { createEmployee } from '../services/employees.js';
 import { appendLedger, balanceOf } from '../services/leaveLedger.js';
-import { db, rootDb, runInCompany, type Tx } from './client.js';
-import { setupCompany } from '../services/companySetup.js';
+import { currentCompanyId, db, rootDb, runInCompany, type Tx } from './client.js';
+import { DEFAULT_DEPARTMENTS, DEFAULT_LEAVE_TYPES, setupCompany } from '../services/companySetup.js';
+import { writeAudit } from '../lib/audit.js';
+import { runQuiet } from '../lib/quiet.js';
+import { ConflictError, NotFoundError } from '../lib/errors.js';
 import {
   applications,
   candidates,
@@ -103,12 +106,24 @@ function cnic(): string {
   return `3${d(4)}-${d(7)}-${between(1, 9)}`;
 }
 
-/** Splits a gross into the usual components; the remainder lands on basic. */
+/** Splits a gross the standard way: House rent 30%, Medical 10%, Basic the rest. */
 function components(gross: number) {
   const house = Math.round(gross * 0.3);
-  const medical = Math.round(gross * 0.06);
-  const petrol = gross >= 100_000 ? 8_000 : 4_000;
-  return { basicSalary: gross - house - medical - petrol, houseRent: house, medicalAllowance: medical, petrolAllowance: petrol, otherAllowance: 0, grossSalary: gross };
+  const medical = Math.round(gross * 0.1);
+  const basic = gross - house - medical;
+  return {
+    basicSalary: basic,
+    houseRent: house,
+    medicalAllowance: medical,
+    petrolAllowance: 0,
+    otherAllowance: 0,
+    grossSalary: gross,
+    components: [
+      { key: 'basic', name: 'Basic', amount: basic },
+      { key: 'house_rent', name: 'House rent', amount: house },
+      { key: 'medical', name: 'Medical', amount: medical },
+    ],
+  };
 }
 
 function roundTo(n: number, step: number) {
@@ -116,7 +131,75 @@ function roundTo(n: number, step: number) {
 }
 
 /** Per-company demo options; set by seedDemo before each company is loaded. */
-let D = { domain: 'wavetech.pk', scale: 1, months: 12 };
+let D: { domain: string; scale: number; months: number; mixed?: boolean } = { domain: 'wavetech.pk', scale: 1, months: 12 };
+
+/** Marks every demo person and candidate, so they can be told apart from real ones and removed later. */
+export const DEMO_MARK = 'Demo data';
+
+/**
+ * Loads the demo set into a company that may already hold real people (a
+ * super admin asks for it from the platform API). Differences from a fresh
+ * demo database: real staff are never touched, no sign-ins are created, every
+ * demo record is marked "Demo data", nothing is sent to other systems and no
+ * notifications are written. One transaction: all of it or none.
+ */
+export async function loadDemoIntoCompany(companyId: number): Promise<{ employees: number; candidates: number; runs: number }> {
+  const [company] = await rootDb.select().from(companies).where(eq(companies.id, companyId));
+  if (!company) throw new NotFoundError('Company not found');
+  return runQuiet(() =>
+    runInCompany(companyId, async (tx) => {
+      const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(employees).where(eq(employees.remarks, DEMO_MARK));
+      if (n > 0) throw new ConflictError(`${company.name} already has demo data (${n} people)`);
+      await ensureBaseData(tx);
+      const before = await tx.select({ id: candidates.id }).from(candidates);
+      D = { domain: `${company.slug}.example`, scale: 1, months: 12, mixed: true };
+      await seedCompanyDemo();
+      const staff = await tx.select({ sipId: employees.sipId }).from(employees).where(eq(employees.remarks, DEMO_MARK));
+      const cands = await tx.select({ id: candidates.id }).from(candidates);
+      await writeAudit(tx, { userId: null }, { action: 'create', entity: 'company', entityId: companyId, summary: `loaded demo data: ${staff.length} people` });
+      return { employees: staff.length, candidates: cands.length - before.length, runs: D.months };
+    }),
+  );
+}
+
+/** The departments, designations and leave types the demo set needs; adds only what is missing. */
+async function ensureBaseData(tx: Tx): Promise<void> {
+  for (const [name, titles] of Object.entries(DEFAULT_DEPARTMENTS)) {
+    let [dept] = await tx.select().from(departments).where(eq(departments.name, name));
+    if (!dept) [dept] = await tx.insert(departments).values({ name }).returning();
+    const have = new Set((await tx.select({ title: designations.title }).from(designations)).map((d) => d.title));
+    const missing = titles.filter((t) => !have.has(t));
+    if (missing.length) await tx.insert(designations).values(missing.map((title) => ({ title, departmentId: dept.id })));
+  }
+  const types = new Set((await tx.select({ name: leaveTypes.name }).from(leaveTypes)).map((t) => t.name));
+  const missingTypes = DEFAULT_LEAVE_TYPES.filter((t) => !types.has(t.name));
+  if (missingTypes.length) await tx.insert(leaveTypes).values(missingTypes);
+}
+
+/**
+ * Two applicants who are on record at another company (one still working
+ * there, one who left), so the "on record at another company" alert has
+ * something to show. Uses demo people only.
+ */
+async function seedElsewhereCandidates(tx: Tx, today: string): Promise<void> {
+  const companyId = currentCompanyId()!;
+  const pool = await rootDb
+    .select()
+    .from(employees)
+    .where(and(eq(employees.remarks, DEMO_MARK), ne(employees.companyId, companyId), inArray(employees.status, ['active', 'inactive'])));
+  const chosen = [pool.find((e) => e.status === 'active'), pool.find((e) => e.status === 'inactive')].filter((e): e is (typeof pool)[number] => !!e);
+  for (const e of chosen) {
+    const [c] = await tx
+      .insert(candidates)
+      .values({ firstName: e.firstName, lastName: e.lastName, cnic: e.cnic, phone: e.phone, city: e.city, country: 'Pakistan', gender: e.gender, source: 'Walk-in', notes: DEMO_MARK })
+      .returning();
+    const [a] = await tx
+      .insert(applications)
+      .values({ candidateId: c.id, positionApplied: 'Sales Associate', applicationDate: today, status: 'pending', currentStage: 'application_received' })
+      .returning();
+    await tx.insert(stageHistory).values({ applicationId: a.id, fromStage: null, toStage: 'application_received', note: 'Application created' });
+  }
+}
 
 /** staff[i], wrapping for the smaller demo company */
 const at = <T,>(xs: T[], i: number): T => xs[i % xs.length];
@@ -180,6 +263,7 @@ async function seedCompanyDemo(): Promise<void> {
             lastName: last,
             cnic: cnic(),
             email: `${first}.${last}${n}@${D.domain}`.toLowerCase(),
+            remarks: D.mixed ? DEMO_MARK : null,
             phone: `+92 3${between(0, 4)}${between(0, 9)} ${between(1000000, 9999999)}`,
             address1: `House ${between(1, 400)}, Street ${between(1, 40)}`,
             city: pick(CITIES),
@@ -203,8 +287,19 @@ async function seedCompanyDemo(): Promise<void> {
     }
 
     // documents are not part of demo data: mark everyone active except three recent hires
-    await tx.update(employees).set({ status: 'active' });
-    await tx.update(employees).set({ status: 'inactive', deactivatedAt: new Date(`${year}-0${between(2, 8)}-15T09:00:00Z`) }).where(eq(employees.sipId, at(staff, 12).sipId));
+    // (only the people just created: a company may hold real staff too)
+    await tx
+      .update(employees)
+      .set({ status: 'active' })
+      .where(
+        inArray(
+          employees.sipId,
+          staff.map((s) => s.sipId),
+        ),
+      );
+    const leaver = at(staff, 12).sipId;
+    await tx.update(employees).set({ status: 'inactive', deactivatedAt: new Date(`${year}-0${between(2, 8)}-15T09:00:00Z`) }).where(eq(employees.sipId, leaver));
+    await writeAudit(tx, actor, { action: 'deactivate', entity: 'employee', entityId: leaver, summary: 'deactivated: Resigned', after: { status: 'inactive', reason: 'Resigned' } });
 
     // salary structures: one row from joining; some got a raise this year, two get a mid-month raise last month
     const lastMonth = new Date(Date.UTC(year, Number(today.slice(5, 7)) - 2, 16)).toISOString().slice(0, 10);
@@ -237,6 +332,7 @@ async function seedCompanyDemo(): Promise<void> {
           cnic: h.missing === 'cnic' ? null : cnic(),
           phone: `+92 30${between(0, 9)} ${between(1000000, 9999999)}`,
           email: `${h.firstName}.${h.lastName}@${D.domain}`.toLowerCase(),
+          remarks: D.mixed ? DEMO_MARK : null,
           city: 'Lahore',
           country: 'Pakistan',
           departmentId: sales.departmentId,
@@ -265,14 +361,25 @@ async function seedCompanyDemo(): Promise<void> {
     }
     await tx.insert(loansAdvances).values({ sipId: at(staff, 30).sipId, entryType: 'advance', amount: 20_000, installment: 10_000, entryDate: addDays(today, -20), note: 'Salary advance', balanceAfter: 20_000 });
 
-    await seedUsers(tx, staff[0].sipId, at(staff, 8).sipId);
-    await seedLeave(tx, today);
-    await seedRecruitment(tx, today, depts.find((d) => d.name === 'Sales')!.id);
+    // sign-ins with a known password are for a local demo database only
+    if (!D.mixed) await seedUsers(tx, staff[0].sipId, at(staff, 8).sipId);
+    await seedLeave(
+      tx,
+      today,
+      staff.map((s) => s.sipId),
+    );
+    await seedRecruitment(tx, today, depts.find((d) => d.name === 'Sales')?.id ?? null);
+    if (D.mixed) await seedElsewhereCandidates(tx, today);
     console.log(`Demo data: ${staff.length + newHires.length} employees`);
   });
 
   // payroll history uses the real engine, one run per month
-  await seedDemoPayroll(D.months);
+  if (D.mixed) {
+    const mine = await db.select({ sipId: employees.sipId }).from(employees).where(eq(employees.remarks, DEMO_MARK));
+    await seedDemoPayroll(D.months, new Set(mine.map((e) => e.sipId)));
+  } else {
+    await seedDemoPayroll(D.months);
+  }
 }
 
 async function seedUsers(tx: Tx, managerSip: string, employeeSip: string): Promise<void> {
@@ -292,10 +399,13 @@ async function seedUsers(tx: Tx, managerSip: string, employeeSip: string): Promi
   ]);
 }
 
-async function seedLeave(tx: Tx, today: string): Promise<void> {
+async function seedLeave(tx: Tx, today: string, demoStaff: string[]): Promise<void> {
   const types = await tx.select().from(leaveTypes);
   const t = (name: string) => types.find((x) => x.name === name)!;
-  const staff = await tx.select({ sipId: employees.sipId }).from(employees).where(eq(employees.status, 'active'));
+  const staff = await tx
+    .select({ sipId: employees.sipId })
+    .from(employees)
+    .where(and(eq(employees.status, 'active'), inArray(employees.sipId, demoStaff)));
   const approver = (await tx.select({ id: users.id }).from(users).where(eq(users.email, `manager@${D.domain}`)))[0]?.id ?? null;
   const weekend = [0, 6];
 
@@ -364,7 +474,7 @@ async function seedLeave(tx: Tx, today: string): Promise<void> {
   }
 }
 
-async function seedRecruitment(tx: Tx, today: string, salesDeptId: number): Promise<void> {
+async function seedRecruitment(tx: Tx, today: string, salesDeptId: number | null): Promise<void> {
   const recruiter = (await tx.select({ id: users.id }).from(users).where(eq(users.email, `recruiter@${D.domain}`)))[0]?.id ?? null;
   const positions = ['Sales Associate', 'Sales Associate', 'Sales Associate', 'QA Analyst', 'Operations Executive', 'Software Engineer'];
   const sources = ['Rozee.pk', 'LinkedIn', 'Referral', 'Walk-in', 'Facebook jobs', 'Indeed'];
@@ -405,6 +515,7 @@ async function seedRecruitment(tx: Tx, today: string, salesDeptId: number): Prom
           country: 'Pakistan',
           gender: female ? 'Female' : 'Male',
           source: pick(sources),
+          notes: D.mixed ? DEMO_MARK : null,
           createdBy: recruiter,
           createdAt: new Date(`${applied}T10:00:00Z`),
         })
