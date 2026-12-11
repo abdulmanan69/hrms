@@ -365,6 +365,10 @@ export const applications = pgTable(
     applyLinkId: integer('apply_link_id'),
     /** what the applicant sent through the link: answers, cover note and what was known about them then (services/applyForm.ts) */
     intake: jsonb('intake').$type<ApplicationIntake>(),
+    /** the secret in the offer link the candidate opens to sign: /offer/<token> */
+    offerToken: text('offer_token').unique(),
+    /** the offer made on this application and, once signed, who signed it and when (routes/offer.ts) */
+    offer: jsonb('offer').$type<ApplicationOffer>(),
     createdAt: createdAt(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -378,6 +382,24 @@ export const applications = pgTable(
     index('applications_followup_idx').on(t.companyId, t.nextFollowupDate),
   ],
 );
+
+/** The offer on an application: set by the interviewer or HR, signed by the candidate through the offer link. */
+export interface ApplicationOffer {
+  /** monthly gross salary offered, PKR */
+  amount: number;
+  joiningDate: string | null;
+  /** the terms the candidate reads and signs under */
+  terms: string;
+  madeBy: number | null;
+  madeByName: string | null;
+  madeAt: string;
+  acceptedAt: string | null;
+  /** the name the candidate typed when signing */
+  signedName: string | null;
+  signedIp: string | null;
+  /** candidate_documents.id of the signed offer letter */
+  documentId: number | null;
+}
 
 /** Snapshot kept with an application that came through an application link. */
 export interface ApplicationIntake {
@@ -432,7 +454,7 @@ export const candidateDocuments = pgTable(
     id: serial('id').primaryKey(),
     companyId: companyId(),
     candidateId: integer('candidate_id').notNull(),
-    type: text('type').$type<'resume' | 'other'>().notNull().default('resume'),
+    type: text('type').$type<'resume' | 'offer_letter' | 'other'>().notNull().default('resume'),
     fileName: text('file_name').notNull(),
     /** 'db:<stored_files.id>' */
     storedName: text('stored_name').notNull(),

@@ -26,10 +26,8 @@ import { auditScope } from '../lib/auditAccess.js';
 
 const OPEN_STAGES: PipelineStage[] = [
   'application_received',
-  'screening',
   'interview_scheduled',
   'interview_completed',
-  'feedback_received',
   'offer_made',
   'offer_accepted',
 ];

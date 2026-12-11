@@ -10,8 +10,8 @@ import { Loader2 } from 'lucide-react';
 import {
   BOARD_STAGES,
   CHANNEL_LABEL,
+  LIVE_STAGES,
   MODE_LABEL,
-  STAGES,
   STRIP_STAGES,
   orgApi,
   recruitmentApi,
@@ -25,7 +25,9 @@ import {
   type Stage,
 } from '../../api/recruitment';
 import { ApiError } from '../../lib/api';
-import { cnicInput, date, initials, label, todayISO } from '../../lib/format';
+import { useAuth } from '../../lib/auth';
+import { cnicInput, date, initials, label, money, todayISO } from '../../lib/format';
+import { MessageBox, hireMessage, interviewMessage } from './messages';
 import { Field, FormError, Modal, Segmented, SipId, toast } from '../../components/ui';
 import { ElsewhereAlert, ElsewhereCheck, type ElsewhereRecord } from '../../components/Elsewhere';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
@@ -139,11 +141,11 @@ export function MoveStageModal({
   candidateName: string;
 }) {
   const qc = useQueryClient();
-  const [stage, setStage] = useState<Stage>('screening');
+  const [stage, setStage] = useState<Stage>('interview_scheduled');
   const [note, setNote] = useState('');
   const hired = application?.status === 'hired';
   const options = useMemo<Stage[]>(
-    () => (hired ? ['onboarding'] : STAGES.filter((s) => s !== 'hired' && s !== 'onboarding')),
+    () => (hired ? ['onboarding'] : LIVE_STAGES.filter((s) => s !== 'hired' && s !== 'onboarding')),
     [hired],
   );
 
@@ -290,14 +292,19 @@ export function ScheduleInterviewModal({
   applications,
   defaultApplicationId,
   candidateName,
+  candidatePhone,
 }: {
   open: boolean;
   onClose: () => void;
   applications: Application[];
   defaultApplicationId?: number;
   candidateName: string;
+  candidatePhone?: string | null;
 }) {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  /** set once scheduled: the message to send the candidate */
+  const [done, setDone] = useState<string | null>(null);
   const [applicationId, setApplicationId] = useState<number>(0);
   const [when, setWhen] = useState('');
   const [mode, setMode] = useState<Mode>('online');
@@ -308,7 +315,10 @@ export function ScheduleInterviewModal({
     setWhen(nowLocal(24));
     setMode('online');
     setIds([]);
-  }, [open, defaultApplicationId, applications]);
+    setDone(null);
+    // only when the dialog opens: a refetch behind it must not wipe what was typed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const m = useMutation({
     mutationFn: () => {
@@ -316,12 +326,38 @@ export function ScheduleInterviewModal({
       if (ids.length === 0) throw new Error('Pick at least one interviewer');
       return recruitmentApi.scheduleInterview({ applicationId, scheduledAt: localToISO(when), mode, interviewerIds: ids });
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
       invalidateRecruitment(qc);
       toast(`Interview scheduled with ${candidateName}`);
-      onClose();
+      setDone(
+        interviewMessage({
+          name: candidateName,
+          position: applications.find((a) => a.id === applicationId)?.positionApplied ?? null,
+          company: user?.companyName ?? 'our company',
+          scheduledAt: r.interview.scheduledAt,
+          mode: r.interview.mode,
+        }),
+      );
     },
   });
+
+  if (done) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Interview scheduled"
+        description={`Send ${candidateName} the time. The interviewers have been notified`}
+        footer={
+          <button className="btn-secondary" onClick={onClose}>
+            Done
+          </button>
+        }
+      >
+        <MessageBox text={done} phone={candidatePhone} />
+      </Modal>
+    );
+  }
 
   return (
     <Modal open={open} onClose={onClose} title="Schedule interview" footer={<Footer onClose={onClose} busy={m.isPending} submit="Schedule" form="schedule" />}>
@@ -373,24 +409,36 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
   const [rating, setRating] = useState<string>('');
   const [feedback, setFeedback] = useState('');
   const [followup, setFollowup] = useState('');
+  const [offering, setOffering] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [joining, setJoining] = useState('');
+  // an offer can be made while the application is still before Offer accepted
+  const canOffer = !!interview?.stage && ['application_received', 'interview_scheduled', 'interview_completed', 'offer_made'].includes(interview.stage);
   useEffect(() => {
     if (!open || !interview) return;
+    setOffering(false);
+    setAmount('');
+    setJoining('');
     setOutcome(interview.outcome ?? 'positive');
     setRating(interview.rating ? String(interview.rating) : '');
     setFeedback(interview.feedbackNotes ?? '');
     setFollowup(interview.followupAction ?? '');
   }, [open, interview]);
   const m = useMutation({
-    mutationFn: () =>
-      recruitmentApi.updateInterview(interview!.id, {
+    mutationFn: () => {
+      const n = Number(amount.replace(/[^\d]/g, ''));
+      if (offering && canOffer && !n) throw new Error('Enter the monthly salary to offer');
+      return recruitmentApi.updateInterview(interview!.id, {
         outcome,
         rating: rating ? Number(rating) : null,
         feedbackNotes: feedback || null,
         followupAction: followup || null,
-      }),
-    onSuccess: () => {
+        ...(offering && canOffer ? { offer: { amount: n, joiningDate: joining || null } } : {}),
+      });
+    },
+    onSuccess: (r) => {
       invalidateRecruitment(qc);
-      toast('Outcome recorded');
+      toast(r.application.offer && offering ? `Offer of PKR ${money(r.application.offer.amount)} recorded. HR can send it to ${candidateName} now` : 'Outcome recorded');
       onClose();
     },
   });
@@ -431,7 +479,28 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
         <Field label="Follow-up action" hint="e.g. schedule a second round">
           <input className="input" value={followup} onChange={(e) => setFollowup(e.target.value)} />
         </Field>
-        {interview?.stage === 'interview_scheduled' && !interview.outcome && (
+        {canOffer && outcome !== 'negative' && (
+          <div className="rounded-lg border border-line px-4 py-3">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand" checked={offering} onChange={(e) => setOffering(e.target.checked)} />
+              <span>
+                Make an offer
+                <span className="block text-xs text-ink-3">Sets the salary and moves the application to Offer made. HR then sends the candidate the offer to sign.</span>
+              </span>
+            </label>
+            {offering && (
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                <Field label="Monthly salary, PKR" required>
+                  <input className="input num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d,]/g, ''))} placeholder="45,000" autoFocus />
+                </Field>
+                <Field label="Joining date" hint="Optional">
+                  <input type="date" className="input" value={joining} onChange={(e) => setJoining(e.target.value)} />
+                </Field>
+              </div>
+            )}
+          </div>
+        )}
+        {!offering && interview?.stage === 'interview_scheduled' && !interview.outcome && (
           <p className="text-xs text-ink-3">Saving moves the application to Interview completed.</p>
         )}
         <FormError message={m.error?.message} />
@@ -563,6 +632,7 @@ export function HireModal({
   application,
   candidateName,
   candidateCnic,
+  candidatePhone,
   elsewhere,
 }: {
   open: boolean;
@@ -570,11 +640,13 @@ export function HireModal({
   application: Application | null;
   candidateName: string;
   candidateCnic: string | null;
+  candidatePhone?: string | null;
   /** the candidate's records at other companies, shown again before hiring */
   elsewhere?: ElsewhereRecord[];
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const depts = useQuery({ queryKey: ['recruitment', 'org', 'departments'], queryFn: orgApi.departments, enabled: open });
   const desigs = useQuery({ queryKey: ['recruitment', 'org', 'designations'], queryFn: orgApi.designations, enabled: open });
   const people = useQuery({ queryKey: ['recruitment', 'org', 'people'], queryFn: () => orgApi.people(), enabled: open });
@@ -586,7 +658,7 @@ export function HireModal({
   useEffect(() => {
     if (!open) return;
     setF({
-      dateOfJoining: todayISO(),
+      dateOfJoining: application?.offer?.joiningDate ?? todayISO(),
       departmentId: application?.departmentId ?? 0,
       designationId: 0,
       employmentStatus: 'probation',
@@ -642,6 +714,16 @@ export function HireModal({
             <span className="text-ink">{candidateName}</span> is now an employee <SipId id={done} to={`/employees/${done}`} />
           </p>
           <p>The record is pending until the CNIC copy and signed contract are uploaded. HR has been notified.</p>
+          <MessageBox
+            label="Welcome message to send"
+            phone={candidatePhone}
+            text={hireMessage({
+              name: candidateName,
+              company: user?.companyName ?? 'our company',
+              designation: (desigs.data ?? []).find((d) => d.id === f.designationId)?.title ?? null,
+              joiningDate: f.dateOfJoining,
+            })}
+          />
         </div>
       </Modal>
     );

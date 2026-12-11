@@ -89,6 +89,11 @@ export const DEFAULT_SETTINGS = {
   lists: DEFAULT_LISTS as ListSettings,
   // the form applicants fill through an application link (services/applyForm.ts)
   applyForm: DEFAULT_APPLY_FORM as ApplyFormSettings,
+  // the terms a candidate reads and signs under on the offer link (routes/offer.ts)
+  offer: {
+    terms:
+      'This offer is for the position and the monthly gross salary stated above. Salary is paid monthly, after the deductions required by law and by company policy.\n\nYour employment starts on the joining date and begins with a probation period. The offer depends on your original CNIC and documents being checked.\n\nBy signing, you accept this offer and confirm that the information you gave us is true.',
+  } as { terms: string },
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;

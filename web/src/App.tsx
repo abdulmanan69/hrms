@@ -21,6 +21,7 @@ import { CandidateProfile } from './pages/recruitment/CandidateProfile';
 import { Interviews } from './pages/recruitment/Interviews';
 import { ApplyLinks } from './pages/recruitment/ApplyLinks';
 import { Apply } from './pages/public/Apply';
+import { Offer } from './pages/public/Offer';
 // People
 import { Employees } from './pages/employees/Employees';
 import { EmployeeForm } from './pages/employees/EmployeeForm';
@@ -72,11 +73,12 @@ export function App() {
   const { user, loading } = useAuth();
   const location = useLocation();
 
-  // the application form applicants open from a link: no sign-in, no app frame
-  if (location.pathname.startsWith('/apply/')) {
+  // pages a candidate opens from a link (the application form, their offer): no sign-in, no app frame
+  if (location.pathname.startsWith('/apply/') || location.pathname.startsWith('/offer/')) {
     return (
       <Routes>
         <Route path="/apply/:token" element={<Apply />} />
+        <Route path="/offer/:token" element={<Offer />} />
         <Route path="*" element={<EmptyState title="Page not found" hint="Check the link you were sent" />} />
       </Routes>
     );

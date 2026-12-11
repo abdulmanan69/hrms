@@ -480,14 +480,12 @@ async function seedRecruitment(tx: Tx, today: string, salesDeptId: number | null
   const sources = ['Rozee.pk', 'LinkedIn', 'Referral', 'Walk-in', 'Facebook jobs', 'Indeed'];
   const STAGES: PipelineStage[] = [
     'application_received',
-    'screening',
     'interview_scheduled',
     'interview_completed',
-    'feedback_received',
     'offer_made',
     'offer_accepted',
   ];
-  const counts = [14, 11, 7, 4, 3, 2, 1].map((c) => Math.max(1, Math.round(c * D.scale)));
+  const counts = [25, 7, 7, 2, 1].map((c) => Math.max(1, Math.round(c * D.scale)));
   const statusOf: Record<string, 'pending' | 'screening' | 'interviewed' | 'offered'> = {
     application_received: 'pending',
     screening: 'screening',

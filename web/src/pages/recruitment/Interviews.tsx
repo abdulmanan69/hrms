@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { MODE_LABEL, recruitmentApi, type Interview, type Mode } from '../../api/recruitment';
 import { useAuth } from '../../lib/auth';
-import { dateTime, label } from '../../lib/format';
-import { EmptyState, ErrorState, Loading, PageHeader, Pagination, SearchInput, StatusTag, Tabs, useDebounced } from '../../components/ui';
+import { dateTime, label, todayISO } from '../../lib/format';
+import { EmptyState, ErrorState, Loading, Modal, PageHeader, Pagination, SearchInput, StatusTag, Tabs, useDebounced } from '../../components/ui';
+import { MessageBox, interviewMessage } from './messages';
 import { OutcomeModal, useRecruitUsers } from './shared';
 
 type Scope = 'upcoming' | 'past';
@@ -19,13 +20,16 @@ export function Interviews() {
   const [interviewerId, setInterviewerId] = useState('');
   const [page, setPage] = useState(1);
   const [recording, setRecording] = useState<Interview | null>(null);
+  const [messaging, setMessaging] = useState<Interview | null>(null);
+  const [day, setDay] = useState('');
   const q = useDebounced(search);
   const users = useRecruitUsers();
 
-  const filters = { search: q || undefined, mode: mode || undefined, outcome: outcome || undefined, interviewerId: interviewerId || undefined };
+  const filters = { search: q || undefined, mode: mode || undefined, outcome: outcome || undefined, interviewerId: interviewerId || undefined, from: day || undefined, to: day || undefined };
   const list = useQuery({
-    queryKey: ['recruitment', 'interviews', scope, filters, page],
-    queryFn: () => recruitmentApi.interviews({ scope, page, ...filters }),
+    // a chosen day shows the whole day, whether the time has passed or not
+    queryKey: ['recruitment', 'interviews', day ? 'all' : scope, filters, page],
+    queryFn: () => recruitmentApi.interviews({ scope: day ? 'all' : scope, page, ...filters }),
     placeholderData: keepPreviousData,
   });
   const upcomingCount = useQuery({
@@ -37,7 +41,7 @@ export function Interviews() {
     queryFn: () => recruitmentApi.interviews({ scope: 'past', page: 1, pageSize: 1, outcome: 'none' }),
   });
 
-  const filtered = !!(q || mode || outcome || interviewerId);
+  const filtered = !!(q || mode || outcome || interviewerId || day);
   const reset = (fn: () => void) => {
     fn();
     setPage(1);
@@ -93,6 +97,20 @@ export function Interviews() {
                 </option>
               ))}
           </select>
+          <input type="date" className="input w-auto" value={day} onChange={(e) => reset(() => setDay(e.target.value))} aria-label="On this day" title="Only interviews on this day" />
+          {user && (interviewerId !== String(user.userId) || day !== todayISO()) && (
+            <button
+              className="btn-ghost btn-sm"
+              onClick={() =>
+                reset(() => {
+                  setInterviewerId(String(user.userId));
+                  setDay(todayISO());
+                })
+              }
+            >
+              My interviews today
+            </button>
+          )}
         </div>
 
         {list.isLoading ? (
@@ -154,7 +172,12 @@ export function Interviews() {
                       <td className="td">{i.outcome ? <StatusTag value={i.outcome} /> : <span className="text-ink-3">Pending</span>}</td>
                       <td className="td num text-right">{i.rating ? `${i.rating}/5` : '—'}</td>
                       <td className="td text-right">
-                        {canManage && (
+                        {canManage && !i.outcome && new Date(i.scheduledAt).getTime() > Date.now() && (
+                          <button className="btn-ghost btn-sm" onClick={() => setMessaging(i)} title="The interview time as a message to send the candidate">
+                            Message
+                          </button>
+                        )}
+                        {(canManage || i.interviewerIds.includes(user?.userId ?? 0)) && (
                           <button className="btn-ghost btn-sm" onClick={() => setRecording(i)}>
                             {i.outcome ? 'Edit outcome' : 'Record outcome'}
                           </button>
@@ -170,6 +193,29 @@ export function Interviews() {
         )}
       </div>
 
+      <Modal
+        open={!!messaging}
+        onClose={() => setMessaging(null)}
+        title="Interview message"
+        description={`The time of the interview, ready to send to ${messaging?.candidateName ?? 'the candidate'}`}
+        footer={
+          <button className="btn-secondary" onClick={() => setMessaging(null)}>
+            Done
+          </button>
+        }
+      >
+        {messaging && (
+          <MessageBox
+            text={interviewMessage({
+              name: messaging.candidateName ?? '',
+              position: messaging.positionApplied,
+              company: user?.companyName ?? 'our company',
+              scheduledAt: messaging.scheduledAt,
+              mode: messaging.mode,
+            })}
+          />
+        )}
+      </Modal>
       <OutcomeModal open={!!recording} onClose={() => setRecording(null)} interview={recording} candidateName={recording?.candidateName ?? ''} />
     </div>
   );

@@ -36,6 +36,8 @@ import {
   toast,
 } from '../../components/ui';
 import { CandidateFormModal } from './CandidateForm';
+import { MessageBox, interviewMessage } from './messages';
+import { OfferBlock, OfferModal } from './offer';
 import {
   FollowupDate,
   HireModal,
@@ -51,7 +53,8 @@ import {
 } from './shared';
 
 type Dialog =
-  | { kind: 'move' | 'reject' | 'hire'; app: Application }
+  | { kind: 'move' | 'reject' | 'hire' | 'offer'; app: Application }
+  | { kind: 'message'; interview: Interview }
   | { kind: 'schedule'; app?: Application }
   | { kind: 'contact' | 'edit' | 'remove' | 'apply' }
   | { kind: 'outcome'; interview: Interview }
@@ -60,7 +63,7 @@ type Dialog =
 export function CandidateProfile() {
   const { id } = useParams();
   const candidateId = Number(id);
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const canManage = can('recruitment.manage');
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
@@ -152,6 +155,8 @@ export function CandidateProfile() {
             onReject={(app) => setDialog({ kind: 'reject', app })}
             onHire={(app) => setDialog({ kind: 'hire', app })}
             onApply={() => setDialog({ kind: 'apply' })}
+            onOffer={(app) => setDialog({ kind: 'offer', app })}
+            candidate={c}
           />
           <InterviewsCard
             interviews={d.interviews}
@@ -159,6 +164,7 @@ export function CandidateProfile() {
             canSchedule={openApps.length > 0}
             onSchedule={() => setDialog({ kind: 'schedule', app: primary })}
             onOutcome={(interview) => setDialog({ kind: 'outcome', interview })}
+            onMessage={(interview) => setDialog({ kind: 'message', interview })}
           />
           <CommunicationsCard items={d.communications} canManage={canManage} onLog={() => setDialog({ kind: 'contact' })} />
         </div>
@@ -179,14 +185,41 @@ export function CandidateProfile() {
         application={dialog?.kind === 'hire' ? dialog.app : null}
         candidateName={c.name}
         candidateCnic={c.cnic}
+        candidatePhone={c.phone}
         elsewhere={d.elsewhere}
       />
+      <OfferModal open={dialog?.kind === 'offer'} onClose={close} application={dialog?.kind === 'offer' ? dialog.app : null} candidateName={c.name} />
+      <Modal
+        open={dialog?.kind === 'message'}
+        onClose={close}
+        title="Interview message"
+        description={`The time of the interview, ready to send to ${c.name}`}
+        footer={
+          <button className="btn-secondary" onClick={close}>
+            Done
+          </button>
+        }
+      >
+        {dialog?.kind === 'message' && (
+          <MessageBox
+            phone={c.phone}
+            text={interviewMessage({
+              name: c.name,
+              position: dialog.interview.positionApplied,
+              company: user?.companyName ?? 'our company',
+              scheduledAt: dialog.interview.scheduledAt,
+              mode: dialog.interview.mode,
+            })}
+          />
+        )}
+      </Modal>
       <ScheduleInterviewModal
         open={dialog?.kind === 'schedule'}
         onClose={close}
         applications={openApps}
         defaultApplicationId={dialog?.kind === 'schedule' ? dialog.app?.id : undefined}
         candidateName={c.name}
+        candidatePhone={c.phone}
       />
       <OutcomeModal
         open={dialog?.kind === 'outcome'}
@@ -211,7 +244,11 @@ function ApplicationsCard({
   onReject,
   onHire,
   onApply,
+  onOffer,
+  candidate,
 }: {
+  onOffer: (a: Application) => void;
+  candidate: Candidate;
   apps: Application[];
   canManage: boolean;
   onMove: (a: Application) => void;
@@ -274,6 +311,17 @@ function ApplicationsCard({
               {a.status === 'rejected' ? 'Rejected at ' : 'At '}
               {label(a.currentStage)} for <span className="num">{a.daysInStage}</span> day{a.daysInStage === 1 ? '' : 's'}
             </p>
+            {a.offer ? (
+              <OfferBlock app={a} candidateName={candidate.name} candidatePhone={candidate.phone} candidateId={candidate.id} onChange={() => onOffer(a)} />
+            ) : (
+              a.canOffer &&
+              !isClosed(a.status) &&
+              a.currentStage !== 'offer_accepted' && (
+                <button className="btn-secondary btn-sm" onClick={() => onOffer(a)}>
+                  Make an offer
+                </button>
+              )
+            )}
             {a.intake && <IntakeBlock app={a} />}
           </li>
         ))}
@@ -429,13 +477,16 @@ function InterviewsCard({
   canSchedule,
   onSchedule,
   onOutcome,
+  onMessage,
 }: {
+  onMessage: (i: Interview) => void;
   interviews: Interview[];
   canManage: boolean;
   canSchedule: boolean;
   onSchedule: () => void;
   onOutcome: (i: Interview) => void;
 }) {
+  const userId = useAuth().user?.userId ?? 0;
   return (
     <Card>
       <CardHead
@@ -479,7 +530,12 @@ function InterviewsCard({
                   </td>
                   <td className="td num text-right">{i.rating ? `${i.rating}/5` : '—'}</td>
                   <td className="td text-right">
-                    {canManage && (
+                    {canManage && !i.outcome && new Date(i.scheduledAt).getTime() > Date.now() && (
+                      <button className="btn-ghost btn-sm" onClick={() => onMessage(i)} title="The interview time as a message to send the candidate">
+                        Message
+                      </button>
+                    )}
+                    {(canManage || i.interviewerIds.includes(userId)) && (
                       <button className="btn-ghost btn-sm" onClick={() => onOutcome(i)}>
                         {i.outcome ? 'Edit outcome' : 'Record outcome'}
                       </button>

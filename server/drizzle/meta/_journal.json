@@ -85,6 +85,13 @@
       "when": 1797028366576,
       "tag": "0011_apply-links",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797032233778,
+      "tag": "0012_offers",
+      "breakpoints": true
     }
   ]
 }

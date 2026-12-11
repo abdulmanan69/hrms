@@ -34,7 +34,7 @@ import { can, requirePermission } from '../auth/plugin.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { sendCsv, toCsv } from '../lib/csv.js';
 import { monthBounds, todayISO } from '../lib/dates.js';
-import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { config } from '../config.js';
 import { createEmployee } from '../services/employees.js';
@@ -43,6 +43,7 @@ import { fullName, userIdsWithPermission } from '../services/people.js';
 import { elsewhereLine, recordsElsewhere, recordsHere } from '../services/elsewhere.js';
 import { copyUpload } from '../lib/uploads.js';
 import { candidateDocumentRows, latestCv } from './apply.js';
+import { makeOffer, offerFields, withOfferPath } from './offer.js';
 import {
   BOARD_STAGES,
   CLOSED_STATUSES,
@@ -531,6 +532,8 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         applyLinkId: applications.applyLinkId,
         linkLabel: applyLinks.label,
         intake: applications.intake,
+        offer: applications.offer,
+        offerToken: applications.offerToken,
         createdAt: applications.createdAt,
         updatedAt: applications.updatedAt,
         daysInStage: daysInStageSql(today),
@@ -588,7 +591,11 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       // the same person as an employee of this company (not the record this candidate was hired into)
       inCompany: await recordsHere(db, { cnic: cand.cnic, phones: [cand.phone, cand.altPhone] }, cand.id),
       documents: await candidateDocumentRows(id),
-      applications: apps,
+      // the offer link goes only to those who send it; an interviewer may set the offer on their own candidate
+      applications: apps.map((a) => ({
+        ...withOfferPath(a, can(req.auth, 'recruitment.manage')),
+        canOffer: can(req.auth, 'recruitment.manage') || ivs.some((i) => i.applicationId === a.id && i.interviewerIds.includes(req.auth.userId)),
+      })),
       stageHistory: history,
       interviews: ivs.map((i) => ({
         ...i,
@@ -1030,8 +1037,12 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
     return reply.status(201).send(result);
   });
 
-  /** Reschedule, change panel, or record the outcome. */
-  app.patch('/interviews/:id', manage, async (req) => {
+  /**
+   * Reschedule, change panel, or record the outcome. A recruiter can do all
+   * of it; an interviewer on the panel can record the outcome of their own
+   * interview and, with it, the salary to offer.
+   */
+  app.patch('/interviews/:id', view, async (req) => {
     const { id } = idParam.parse(req.params);
     const body = z
       .object({
@@ -1042,16 +1053,23 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         rating: z.number().int().min(1).max(5).nullable().optional(),
         feedbackNotes: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(4000).nullable().optional()),
         followupAction: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(500).nullable().optional()),
+        /** with the outcome: make the offer and move the application to Offer made */
+        offer: z.object(offerFields).optional(),
       })
       .parse(req.body);
     if (body.interviewerIds) await assertActiveUsers(db, body.interviewerIds);
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(interviews).where(eq(interviews.id, id)).for('update');
       if (!before) throw new NotFoundError('Interview not found');
+      if (!can(req.auth, 'recruitment.manage')) {
+        if (!before.interviewerIds.includes(req.auth.userId)) throw new ForbiddenError('You are not an interviewer on this interview');
+        if (body.scheduledAt || body.mode || body.interviewerIds) throw new ForbiddenError('Only a recruiter can reschedule an interview or change its panel');
+      }
       const { app: current, cand } = await loadApplication(tx, before.applicationId, true);
+      const { offer: offerInput, ...patch } = body;
       const [after] = await tx
         .update(interviews)
-        .set({ ...body, interviewerIds: body.interviewerIds ? [...new Set(body.interviewerIds)] : undefined })
+        .set({ ...patch, interviewerIds: body.interviewerIds ? [...new Set(body.interviewerIds)] : undefined })
         .where(eq(interviews.id, id))
         .returning();
       const recording = body.outcome != null && before.outcome == null;
@@ -1069,6 +1087,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       if (after.outcome && current.currentStage === 'interview_scheduled' && current.status !== 'rejected') {
         application = await applyStage(tx, req, current, cand, 'interview_completed', `Outcome: ${after.outcome}`);
       }
+      if (offerInput) application = await makeOffer(tx, req, application, cand, offerInput);
       const added = (body.interviewerIds ?? []).filter((uid) => !before.interviewerIds.includes(uid) && uid !== req.auth.userId);
       const moved = body.scheduledAt && body.scheduledAt.getTime() !== before.scheduledAt.getTime();
       if (added.length || moved) {
@@ -1078,7 +1097,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
           link: `/recruitment/candidates/${cand.id}`,
         });
       }
-      return { interview: after, application };
+      return { interview: after, application: withOfferPath(application, can(req.auth, 'recruitment.manage')) };
     });
   });
 

@@ -41,13 +41,17 @@ export const STATUS_FOR_STAGE: Record<PipelineStage, ApplicationStatus> = {
 /** Columns of the pipeline board, in order. */
 export const BOARD_STAGES: PipelineStage[] = [
   'application_received',
-  'screening',
   'interview_scheduled',
   'interview_completed',
-  'feedback_received',
   'offer_made',
   'offer_accepted',
 ];
+
+/**
+ * Stages the pipeline no longer uses. They stay valid values, because old
+ * stage history names them, but nothing can be moved into them.
+ */
+export const RETIRED_STAGES: PipelineStage[] = ['screening', 'feedback_received'];
 
 /** Closed applications: no longer on the board. */
 export const CLOSED_STATUSES: ApplicationStatus[] = ['rejected', 'hired'];
@@ -227,6 +231,7 @@ export async function applyStage(
 /** Rules for a manual stage move (drag on the board, "Move stage"). */
 export function assertMoveAllowed(app: AppRow, to: PipelineStage): void {
   if (app.currentStage === to && app.status !== 'rejected') throw new ValidationError(`Already at ${stageLabel(to)}`);
+  if (RETIRED_STAGES.includes(to)) throw new ValidationError(`${stageLabel(to)} is no longer a stage of the pipeline`);
   if (to === 'hired') throw new ValidationError('Use Hire to move a candidate to Hired; it creates the employee record');
   if (app.status === 'hired') {
     if (app.currentStage === 'hired' && to === 'onboarding') return;

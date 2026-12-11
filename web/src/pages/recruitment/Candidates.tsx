@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
-import { STAGES, STATUSES, candidateCode, recruitmentApi, type CandidateFilters } from '../../api/recruitment';
+import { LIVE_STAGES, LIVE_STATUSES, candidateCode, recruitmentApi, type CandidateFilters } from '../../api/recruitment';
 import { useAuth } from '../../lib/auth';
 import { date, label } from '../../lib/format';
 import { EmptyState, ErrorState, ICON, Loading, PageHeader, Pagination, SearchInput, StatusTag, useDebounced } from '../../components/ui';
@@ -73,7 +73,7 @@ export function Candidates() {
           </select>
           <select className="input w-auto" value={filters.status ?? ''} onChange={setFilter('status')} aria-label="Status">
             <option value="">Any status</option>
-            {STATUSES.map((s) => (
+            {LIVE_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {label(s)}
               </option>
@@ -81,7 +81,7 @@ export function Candidates() {
           </select>
           <select className="input w-auto" value={filters.stage ?? ''} onChange={setFilter('stage')} aria-label="Stage">
             <option value="">Any stage</option>
-            {STAGES.map((s) => (
+            {LIVE_STAGES.map((s) => (
               <option key={s} value={s}>
                 {label(s)}
               </option>

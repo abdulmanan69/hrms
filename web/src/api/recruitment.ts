@@ -17,14 +17,21 @@ export const STAGES = [
 ] as const;
 export type Stage = (typeof STAGES)[number];
 
+/** No longer used by the pipeline; old stage history still names them. */
+export const RETIRED_STAGES: Stage[] = ['screening', 'feedback_received'];
+/** The stages an application can be at today. */
+export const LIVE_STAGES: Stage[] = STAGES.filter((s) => !RETIRED_STAGES.includes(s));
+
 /** Columns of the pipeline board. */
-export const BOARD_STAGES: Stage[] = STAGES.slice(0, 7) as Stage[];
+export const BOARD_STAGES: Stage[] = LIVE_STAGES.slice(0, 5);
 
 /** Stages shown on the progress strip; offer_rejected is a branch, not a step. */
-export const STRIP_STAGES: Stage[] = STAGES.filter((s) => s !== 'offer_rejected');
+export const STRIP_STAGES: Stage[] = LIVE_STAGES.filter((s) => s !== 'offer_rejected');
 
 export const STATUSES = ['pending', 'screening', 'interviewed', 'offered', 'rejected', 'hired'] as const;
 export type Status = (typeof STATUSES)[number];
+/** Statuses to filter by; 'screening' went with its stage. */
+export const LIVE_STATUSES: Status[] = STATUSES.filter((s) => s !== 'screening');
 
 export const SOURCE_HINT = 'e.g. VDAD, TMC100753, referral';
 
@@ -161,9 +168,48 @@ export interface Application {
   applyLinkId?: number | null;
   linkLabel?: string | null;
   intake?: Intake | null;
+  offer?: Offer | null;
+  /** the link the candidate opens to sign the offer; only for those who may send it */
+  offerPath?: string | null;
+  /** this user may set the offer: a recruiter, or an interviewer of this application */
+  canOffer?: boolean;
   daysInStage: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The offer on an application and, once the candidate signed it, when and under what name. */
+export interface Offer {
+  /** monthly gross, PKR */
+  amount: number;
+  joiningDate: string | null;
+  terms: string;
+  madeByName: string | null;
+  madeAt: string;
+  acceptedAt: string | null;
+  signedName: string | null;
+  documentId: number | null;
+}
+
+export interface OfferInput {
+  amount: number;
+  joiningDate?: string | null;
+  terms?: string | null;
+  saveTerms?: boolean;
+}
+
+/** What the candidate sees on the offer link. */
+export interface PublicOffer {
+  company: string;
+  name: string;
+  position: string;
+  amount: number;
+  joiningDate: string | null;
+  terms: string;
+  offeredOn: string;
+  state: 'open' | 'accepted' | 'closed';
+  acceptedAt: string | null;
+  signedName: string | null;
 }
 
 export interface StageEvent {
@@ -288,14 +334,17 @@ export const recruitmentApi = {
   hire: (id: number, body: HireInput) =>
     api<{ sipId: string; application: Application }>(`${R}/applications/${id}/hire`, { method: 'POST', body }),
 
-  interviews: (q: { scope: 'upcoming' | 'past' | 'all'; page: number; pageSize?: number; mode?: string; outcome?: string; search?: string; interviewerId?: number | string }) =>
+  makeOffer: (id: number, body: OfferInput) => api<{ application: Application }>(`${R}/applications/${id}/offer`, { method: 'POST', body }),
+  offerDefaults: () => api<{ terms: string }>(`${R}/offer/defaults`),
+
+  interviews: (q: { scope: 'upcoming' | 'past' | 'all'; page: number; pageSize?: number; mode?: string; outcome?: string; search?: string; interviewerId?: number | string; from?: string; to?: string }) =>
     api<Paged<Interview>>(`${R}/interviews`, { query: q }),
   scheduleInterview: (body: { applicationId: number; scheduledAt: string; mode: Mode; interviewerIds: number[]; note?: string }) =>
     api<{ interview: Interview }>(`${R}/interviews`, { method: 'POST', body }),
   updateInterview: (
     id: number,
-    body: Partial<{ scheduledAt: string; mode: Mode; interviewerIds: number[]; outcome: Outcome | null; rating: number | null; feedbackNotes: string | null; followupAction: string | null }>,
-  ) => api<{ interview: Interview }>(`${R}/interviews/${id}`, { method: 'PATCH', body }),
+    body: Partial<{ scheduledAt: string; mode: Mode; interviewerIds: number[]; outcome: Outcome | null; rating: number | null; feedbackNotes: string | null; followupAction: string | null; offer: OfferInput }>,
+  ) => api<{ interview: Interview; application: Application }>(`${R}/interviews/${id}`, { method: 'PATCH', body }),
 
   logContact: (
     candidateId: number,
