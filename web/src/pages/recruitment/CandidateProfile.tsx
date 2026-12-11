@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, CalendarPlus, Mail, MessageCircle, Pencil, Phone, Plus, Trash2, UserCheck, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, CalendarPlus, FileText, Mail, MessageCircle, Pencil, Phone, Plus, Trash2, Upload, UserCheck, X } from 'lucide-react';
 import {
   CHANNEL_LABEL,
   MODE_LABEL,
@@ -13,10 +13,11 @@ import {
   type Communication,
   type Interview,
 } from '../../api/recruitment';
+import { applyApi, type CandidateDocument, type HereRecord } from '../../api/apply';
 import { ApiError } from '../../lib/api';
 import { ElsewhereAlert } from '../../components/Elsewhere';
 import { useAuth } from '../../lib/auth';
-import { date, dateTime, label, relative, todayISO } from '../../lib/format';
+import { date, dateTime, fileSize, label, relative, todayISO } from '../../lib/format';
 import {
   Card,
   CardHead,
@@ -138,6 +139,7 @@ export function CandidateProfile() {
         }
       />
 
+      <HereAlert records={d.inCompany} />
       <ElsewhereAlert records={d.elsewhere} className="mb-4" />
 
       {/* min-w-0: columns may shrink below their content, so wide tables scroll inside their card on phones */}
@@ -163,6 +165,7 @@ export function CandidateProfile() {
 
         <div className="space-y-4">
           <DetailsCard c={c} canManage={canManage} onEdit={() => setDialog({ kind: 'edit' })} onRemove={() => setDialog({ kind: 'remove' })} />
+          <DocumentsCard candidateId={c.id} documents={d.documents ?? []} canManage={canManage} />
           <FollowupCard detail={d} />
           <HistoryCard detail={d} />
         </div>
@@ -271,9 +274,151 @@ function ApplicationsCard({
               {a.status === 'rejected' ? 'Rejected at ' : 'At '}
               {label(a.currentStage)} for <span className="num">{a.daysInStage}</span> day{a.daysInStage === 1 ? '' : 's'}
             </p>
+            {a.intake && <IntakeBlock app={a} />}
           </li>
         ))}
       </ul>
+    </Card>
+  );
+}
+
+/** What the applicant sent through an application link: their answers, in their words. */
+function IntakeBlock({ app }: { app: Application }) {
+  const i = app.intake!;
+  return (
+    <div className="rounded-lg bg-bg px-4 py-3">
+      <p className="text-xs text-ink-3">
+        Sent by the applicant through the link "{app.linkLabel ?? i.linkLabel}" on {dateTime(i.submittedAt)}
+        {i.returning ? '. They were already a candidate here' : ''}
+      </p>
+      {i.answers.length > 0 && (
+        <dl className="mt-3 space-y-2">
+          {i.answers.map((x, n) => (
+            <div key={n}>
+              <dt className="text-xs text-ink-3">{x.label}</dt>
+              <dd className="whitespace-pre-line text-sm">{x.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {i.coverNote && (
+        <div className="mt-3">
+          <p className="text-xs text-ink-3">About themselves</p>
+          <p className="whitespace-pre-line text-sm text-ink-2">{i.coverNote}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The same person is, or was, an employee of this company. */
+function HereAlert({ records }: { records: HereRecord[] | undefined }) {
+  if (!records || records.length === 0) return null;
+  const working = records.some((r) => r.status !== 'inactive');
+  return (
+    <div role="alert" className={`mb-4 flex items-start gap-3 rounded-xl border px-4 py-3 ${working ? 'border-bad/30 bg-bad-soft/50' : 'border-warn/30 bg-warn-soft/40'}`}>
+      <AlertTriangle {...ICON} className={`mt-0.5 shrink-0 ${working ? 'text-bad' : 'text-warn'}`} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{working ? 'This person is already an employee here' : 'This person worked here before'}</p>
+        <ul className="mt-1 space-y-1.5">
+          {records.map((r) => (
+            <li key={r.sipId} className="text-sm text-ink-2">
+              <span className="font-medium text-ink">{r.name}</span> <SipId id={r.sipId} to={`/employees/${r.sipId}`} /> ·{' '}
+              {r.status === 'active' ? 'Active' : r.status === 'pending' ? 'Hired, pending activation' : 'Left'}
+              {r.designation ? `, ${r.designation}` : ''}
+              <span className="block text-xs text-ink-3">
+                Joined {date(r.dateOfJoining)}
+                {r.status === 'inactive' && ` · Left ${r.leftOn ? date(r.leftOn) : 'on an unknown date'}`} · Same {r.matchedOn.join(' and ')}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function DocumentsCard({ candidateId, documents, canManage }: { candidateId: number; documents: CandidateDocument[]; canManage: boolean }) {
+  const qc = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [removing, setRemoving] = useState<CandidateDocument | null>(null);
+  const upload = useMutation({
+    mutationFn: (file: File) => applyApi.uploadDocument(candidateId, file),
+    onSuccess: () => {
+      invalidateRecruitment(qc);
+      toast('CV uploaded');
+    },
+    onError: (e: Error) => toast(e.message, 'bad'),
+  });
+  const remove = useMutation({
+    mutationFn: (doc: CandidateDocument) => applyApi.deleteDocument(candidateId, doc.id),
+    onSuccess: () => {
+      invalidateRecruitment(qc);
+      setRemoving(null);
+      toast('File removed');
+    },
+    onError: (e: Error) => toast(e.message, 'bad'),
+  });
+  return (
+    <Card>
+      <CardHead
+        title="CV"
+        meta={documents.length > 1 ? `${documents.length} files, newest first` : undefined}
+        actions={
+          canManage && (
+            <button className="btn-ghost btn-sm" disabled={upload.isPending} onClick={() => input.current?.click()}>
+              <Upload {...ICON} />
+              {upload.isPending ? 'Uploading' : 'Upload'}
+            </button>
+          )
+        }
+      />
+      <input
+        ref={input}
+        type="file"
+        accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) upload.mutate(file);
+        }}
+      />
+      {documents.length === 0 ? (
+        <p className="px-5 pb-5 text-sm text-ink-3">No CV on file. It is attached here when the candidate applies through a link, or you can upload it.</p>
+      ) : (
+        <ul className="divide-y divide-line border-t border-line">
+          {documents.map((doc) => (
+            <li key={doc.id} className="flex items-center gap-3 px-5 py-3">
+              <FileText {...ICON} className="shrink-0 text-ink-3" />
+              <div className="min-w-0 flex-1">
+                <a className="block truncate text-sm font-medium hover:underline" href={applyApi.documentUrl(candidateId, doc.id)} target="_blank" rel="noreferrer">
+                  {doc.fileName}
+                </a>
+                <p className="text-xs text-ink-3">
+                  {fileSize(doc.sizeBytes)} · {doc.uploadedByName ? `Uploaded by ${doc.uploadedByName}` : 'Sent by the applicant'} {relative(doc.uploadedAt)}
+                </p>
+              </div>
+              {canManage && (
+                <button className="icon-btn" onClick={() => setRemoving(doc)} aria-label={`Remove ${doc.fileName}`} title="Remove">
+                  <Trash2 {...ICON} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmModal
+        open={!!removing}
+        title="Remove this file?"
+        body={`${removing?.fileName} will no longer show on this candidate.`}
+        confirmLabel="Remove"
+        danger
+        busy={remove.isPending}
+        onConfirm={() => removing && remove.mutate(removing)}
+        onClose={() => setRemoving(null)}
+      />
     </Card>
   );
 }

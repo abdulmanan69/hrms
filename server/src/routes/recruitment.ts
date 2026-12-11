@@ -17,11 +17,13 @@ import {
   INTERVIEW_OUTCOMES,
   PIPELINE_STAGES,
   applications,
+  applyLinks,
   auditTrail,
   candidates,
   communications,
   departments,
   designations,
+  employeeDocuments,
   employees,
   interviews,
   roles,
@@ -38,7 +40,9 @@ import { config } from '../config.js';
 import { createEmployee } from '../services/employees.js';
 import { checkReferences, type EmployeeInput } from '../services/employeeRecords.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
-import { elsewhereLine, recordsElsewhere } from '../services/elsewhere.js';
+import { elsewhereLine, recordsElsewhere, recordsHere } from '../services/elsewhere.js';
+import { copyUpload } from '../lib/uploads.js';
+import { candidateDocumentRows, latestCv } from './apply.js';
 import {
   BOARD_STAGES,
   CLOSED_STATUSES,
@@ -524,6 +528,9 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         ownerName: owner.name,
         nextFollowupDate: applications.nextFollowupDate,
         hiredSipId: applications.hiredSipId,
+        applyLinkId: applications.applyLinkId,
+        linkLabel: applyLinks.label,
+        intake: applications.intake,
         createdAt: applications.createdAt,
         updatedAt: applications.updatedAt,
         daysInStage: daysInStageSql(today),
@@ -531,6 +538,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       .from(applications)
       .leftJoin(owner, eq(applications.ownerRecruiterId, owner.id))
       .leftJoin(departments, eq(applications.departmentId, departments.id))
+      .leftJoin(applyLinks, eq(applications.applyLinkId, applyLinks.id))
       .where(eq(applications.candidateId, id))
       .orderBy(desc(applications.id));
     const appIds = apps.map((a) => a.id);
@@ -577,6 +585,9 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
     return {
       candidate: { ...maskCnic(req, cand), code: candidateCode(cand.id), name: fullName(cand) },
       elsewhere: await recordsElsewhere({ cnic: cand.cnic, phones: [cand.phone, cand.altPhone] }, req.auth.companyId),
+      // the same person as an employee of this company (not the record this candidate was hired into)
+      inCompany: await recordsHere(db, { cnic: cand.cnic, phones: [cand.phone, cand.altPhone] }, cand.id),
+      documents: await candidateDocumentRows(id),
       applications: apps,
       stageHistory: history,
       interviews: ivs.map((i) => ({
@@ -874,6 +885,20 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         `hired ${fullName(cand)} as ${desig.title} (SIP ${emp.sipId})`,
       );
       await tx.update(applications).set({ nextFollowupDate: null }).where(eq(applications.id, id));
+      // the CV the candidate sent goes with them: a copy on the employee record
+      const cv = await latestCv(tx, cand.id);
+      const cvCopy = cv ? await copyUpload(tx, cv.storedName) : null;
+      if (cv && cvCopy) {
+        await tx.insert(employeeDocuments).values({
+          sipId: emp.sipId,
+          type: 'resume',
+          fileName: cv.fileName,
+          storedName: cvCopy,
+          mimeType: cv.mimeType,
+          sizeBytes: cv.sizeBytes,
+          uploadedBy: req.auth.userId,
+        });
+      }
       const recipients = await userIdsWithPermission(tx, 'employees.manage');
       await notify(tx, recipients, {
         title: 'New hire waiting for documents',

@@ -361,6 +361,10 @@ export const applications = pgTable(
     nextFollowupDate: day('next_followup_date'),
     /** null until hired; links the two modules */
     hiredSipId: text('hired_sip_id'),
+    /** the application link the applicant used; null when a recruiter typed the application in */
+    applyLinkId: integer('apply_link_id'),
+    /** what the applicant sent through the link: answers, cover note and what was known about them then (services/applyForm.ts) */
+    intake: jsonb('intake').$type<ApplicationIntake>(),
     createdAt: createdAt(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
@@ -372,6 +376,76 @@ export const applications = pgTable(
     index('applications_stage_idx').on(t.companyId, t.currentStage),
     index('applications_candidate_idx').on(t.companyId, t.candidateId),
     index('applications_followup_idx').on(t.companyId, t.nextFollowupDate),
+  ],
+);
+
+/** Snapshot kept with an application that came through an application link. */
+export interface ApplicationIntake {
+  linkLabel: string;
+  submittedAt: string;
+  /** the applicant was already a candidate here when they sent the form */
+  returning: boolean;
+  coverNote: string | null;
+  answers: Array<{ label: string; value: string }>;
+  /** employee records of the same person found at that moment, by CNIC or phone */
+  employeeHere: Array<{ sipId: string; name: string; status: string; dateOfJoining: string; leftOn: string | null }>;
+  elsewhere: Array<{ company: string; status: string; dateOfJoining: string; leftOn: string | null }>;
+  ip: string | null;
+}
+
+/**
+ * A link HR sends to applicants (WhatsApp, a job post, a QR code). Whoever
+ * opens it fills the company's application form without signing in; the
+ * application lands in the pipeline. Each link can fix the position and the
+ * source, so HR sees which post brought which applicants.
+ */
+export const applyLinks = pgTable(
+  'apply_links',
+  {
+    id: serial('id').primaryKey(),
+    companyId: companyId(),
+    /** the secret in the URL: /apply/<token> */
+    token: text('token').notNull().unique(),
+    label: text('label').notNull(),
+    /** the position this link is for; null lets the applicant choose */
+    positionApplied: text('position_applied'),
+    departmentId: integer('department_id'),
+    /** stamped as the candidate's source, e.g. 'Facebook' */
+    source: text('source'),
+    ownerRecruiterId: integer('owner_recruiter_id').references((): AnyPgColumn => users.id),
+    active: boolean('active').notNull().default(true),
+    /** last day the link accepts applications; null = no end */
+    expiresOn: day('expires_on'),
+    createdBy: integer('created_by').references((): AnyPgColumn => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('apply_links_company_id_uq').on(t.companyId, t.id),
+    foreignKey({ name: 'apply_links_department_fk', columns: [t.companyId, t.departmentId], foreignColumns: [departments.companyId, departments.id] }),
+  ],
+);
+
+/** Files a candidate sent or a recruiter attached: the CV, mostly. */
+export const candidateDocuments = pgTable(
+  'candidate_documents',
+  {
+    id: serial('id').primaryKey(),
+    companyId: companyId(),
+    candidateId: integer('candidate_id').notNull(),
+    type: text('type').$type<'resume' | 'other'>().notNull().default('resume'),
+    fileName: text('file_name').notNull(),
+    /** 'db:<stored_files.id>' */
+    storedName: text('stored_name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    /** null when the applicant uploaded it through an application link */
+    uploadedBy: integer('uploaded_by').references((): AnyPgColumn => users.id),
+    uploadedAt: ts('uploaded_at').notNull().defaultNow(),
+    deletedAt: ts('deleted_at'),
+  },
+  (t) => [
+    foreignKey({ name: 'candidate_documents_candidate_fk', columns: [t.companyId, t.candidateId], foreignColumns: [candidates.companyId, candidates.id] }),
+    index('candidate_documents_candidate_idx').on(t.companyId, t.candidateId),
   ],
 );
 
@@ -1019,4 +1093,6 @@ export const TENANT_TABLES = [
   'employee_metrics',
   'sales',
   'attendance_days',
+  'apply_links',
+  'candidate_documents',
 ] as const;

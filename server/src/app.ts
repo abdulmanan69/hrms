@@ -17,6 +17,7 @@ import { notificationRoutes } from './routes/notifications.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { orgRoutes } from './routes/org.js';
 import { recruitmentRoutes } from './routes/recruitment.js';
+import { applyAdminRoutes, publicApplyRoutes } from './routes/apply.js';
 import { employeeRoutes } from './routes/employees.js';
 import { payrollRoutes } from './routes/payroll.js';
 import { leaveRoutes } from './routes/leave.js';
@@ -170,6 +171,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(opsRoutes, { prefix: '/api/v1/ops' });
 
   await app.register(authRoutes, { prefix: '/api/v1/auth' });
+  // the application form applicants open from a link: no sign-in
+  await app.register(publicApplyRoutes, { prefix: '/api/v1/public' });
   // real-time socket: signs in itself (API key, session or one-time ticket)
   await app.register(realtimeSocketRoute);
 
@@ -183,6 +186,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(dashboardRoutes, { prefix: '/dashboard' });
       await api.register(orgRoutes, { prefix: '/org' });
       await api.register(recruitmentRoutes, { prefix: '/recruitment' });
+      await api.register(applyAdminRoutes, { prefix: '/recruitment' });
       await api.register(employeeRoutes, { prefix: '/employees' });
       await api.register(payrollRoutes, { prefix: '/payroll' });
       await api.register(leaveRoutes, { prefix: '/leave' });

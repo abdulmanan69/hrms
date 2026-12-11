@@ -23,6 +23,7 @@ import {
   LayoutGrid,
   ListChecks,
   Layers,
+  Link2,
   LogOut,
   Menu,
   Plug,
@@ -67,6 +68,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/recruitment/pipeline', label: 'Pipeline', icon: <Layers {...ICON} />, perms: ['recruitment.view'], count: 'pipeline' },
       { to: '/recruitment/candidates', label: 'Candidates', icon: <UsersRound {...ICON} />, perms: ['recruitment.view'] },
       { to: '/recruitment/interviews', label: 'Interviews', icon: <MessagesSquare {...ICON} />, perms: ['recruitment.view'] },
+      { to: '/recruitment/apply-links', label: 'Application links', icon: <Link2 {...ICON} />, perms: ['recruitment.view'] },
     ],
   },
   {

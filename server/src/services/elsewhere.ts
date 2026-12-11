@@ -10,7 +10,7 @@
  */
 import { and, desc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
-import { rootDb } from '../db/client.js';
+import { rootDb, type DbOrTx } from '../db/client.js';
 import { auditTrail, companies, designations, employees, type EmployeeStatus, type EmploymentStatus } from '../db/schema.js';
 import { fullName } from './people.js';
 
@@ -135,6 +135,64 @@ export async function recordsElsewhere(keys: PersonKeys, exceptCompanyId: number
     leftReason: r.status === 'inactive' ? (reasons.get(`${r.companyId}:${r.sipId}`) ?? null) : null,
     matchedOn: matchedOn(keys, r),
   }));
+}
+
+export interface HereRecord {
+  sipId: string;
+  name: string;
+  status: EmployeeStatus;
+  designation: string | null;
+  dateOfJoining: string;
+  leftOn: string | null;
+  matchedOn: MatchedOn[];
+}
+
+/**
+ * Employee records of the same person in this company: someone applying who
+ * already works here, or used to. `tx` is the company's own connection.
+ * `exceptCandidateId` leaves out the employee hired from that candidate.
+ */
+export async function recordsHere(tx: DbOrTx, keys: PersonKeys, exceptCandidateId?: number): Promise<HereRecord[]> {
+  const cnic = cnicKey(keys.cnic);
+  const phones = [...new Set((keys.phones ?? []).map(phoneKey).filter((p): p is string => !!p))];
+  const any: SQL[] = [];
+  if (cnic) any.push(sql`${digitsSql(employees.cnic)} = ${cnic}`);
+  for (const p of phones) {
+    any.push(sql`right(${digitsSql(employees.phone)}, 10) = ${p}`);
+    any.push(sql`right(${digitsSql(employees.altPhone)}, 10) = ${p}`);
+  }
+  if (any.length === 0) return [];
+  const rows = await tx
+    .select({
+      sipId: employees.sipId,
+      firstName: employees.firstName,
+      middleInitial: employees.middleInitial,
+      lastName: employees.lastName,
+      cnic: employees.cnic,
+      phone: employees.phone,
+      altPhone: employees.altPhone,
+      status: employees.status,
+      designation: designations.title,
+      dateOfJoining: employees.dateOfJoining,
+      deactivatedAt: employees.deactivatedAt,
+      sourceCandidateId: employees.sourceCandidateId,
+    })
+    .from(employees)
+    .leftJoin(designations, eq(designations.id, employees.designationId))
+    .where(or(...any))
+    .orderBy(desc(employees.dateOfJoining))
+    .limit(10);
+  return rows
+    .filter((r) => exceptCandidateId == null || r.sourceCandidateId !== exceptCandidateId)
+    .map((r) => ({
+      sipId: r.sipId,
+      name: fullName(r),
+      status: r.status,
+      designation: r.designation,
+      dateOfJoining: r.dateOfJoining,
+      leftOn: r.status === 'inactive' && r.deactivatedAt ? r.deactivatedAt.toISOString().slice(0, 10) : null,
+      matchedOn: matchedOn(keys, r),
+    }));
 }
 
 /** One line for a notification: "active at WaveTech since 2024-01-05". */

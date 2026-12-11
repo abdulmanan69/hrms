@@ -4,6 +4,7 @@ import { settings } from '../db/schema.js';
 import { DEFAULT_ATTENDANCE, type AttendanceSettings } from './attendance.js';
 import { DEFAULT_SALARY_COMPONENTS, type SalaryComponentSettings } from './salaryComponents.js';
 import { DEFAULT_LISTS, type ListSettings } from './lists.js';
+import { DEFAULT_APPLY_FORM, type ApplyFormSettings } from './applyForm.js';
 
 /**
  * Payroll rules. Defaults follow common Pakistani practice and the Finance Act
@@ -86,6 +87,8 @@ export const DEFAULT_SETTINGS = {
   salaryComponents: DEFAULT_SALARY_COMPONENTS as SalaryComponentSettings,
   // pick lists HR chooses from in forms (services/lists.ts)
   lists: DEFAULT_LISTS as ListSettings,
+  // the form applicants fill through an application link (services/applyForm.ts)
+  applyForm: DEFAULT_APPLY_FORM as ApplyFormSettings,
 };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;

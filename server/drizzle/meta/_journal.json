@@ -78,6 +78,13 @@
       "when": 1794011624124,
       "tag": "0010_salary-components",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797028366576,
+      "tag": "0011_apply-links",
+      "breakpoints": true
     }
   ]
 }

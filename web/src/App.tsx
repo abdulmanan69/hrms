@@ -19,6 +19,8 @@ import { Pipeline } from './pages/recruitment/Pipeline';
 import { Candidates } from './pages/recruitment/Candidates';
 import { CandidateProfile } from './pages/recruitment/CandidateProfile';
 import { Interviews } from './pages/recruitment/Interviews';
+import { ApplyLinks } from './pages/recruitment/ApplyLinks';
+import { Apply } from './pages/public/Apply';
 // People
 import { Employees } from './pages/employees/Employees';
 import { EmployeeForm } from './pages/employees/EmployeeForm';
@@ -70,6 +72,16 @@ export function App() {
   const { user, loading } = useAuth();
   const location = useLocation();
 
+  // the application form applicants open from a link: no sign-in, no app frame
+  if (location.pathname.startsWith('/apply/')) {
+    return (
+      <Routes>
+        <Route path="/apply/:token" element={<Apply />} />
+        <Route path="*" element={<EmptyState title="Page not found" hint="Check the link you were sent" />} />
+      </Routes>
+    );
+  }
+
   if (loading) {
     return (
       <div className="grid min-h-screen place-items-center">
@@ -101,6 +113,7 @@ export function App() {
         <Route path="/recruitment/candidates" element={P(recruit, <Candidates />)} />
         <Route path="/recruitment/candidates/:id" element={P(recruit, <CandidateProfile />)} />
         <Route path="/recruitment/interviews" element={P(recruit, <Interviews />)} />
+        <Route path="/recruitment/apply-links" element={P(recruit, <ApplyLinks />)} />
 
         <Route path="/employees" element={P(people, <Employees />)} />
         <Route path="/employees/new" element={P(['employees.manage'], <EmployeeForm />)} />

@@ -181,6 +181,46 @@ async function compress(input: Buffer, fileName: string, mimeType: string) {
   return { served, servedMime, servedName, data, encoding };
 }
 
+/**
+ * The type to treat an upload as. Phones often send a Word file or a PDF with
+ * no type, or a generic one; the file name's extension then decides.
+ */
+export function uploadMime(fileName: string, declared: string | null | undefined): string | null {
+  if (declared && ALLOWED.has(declared)) return declared;
+  return MIME_BY_EXT[extname(fileName).toLowerCase()] ?? null;
+}
+
+/** Why these bytes cannot be kept as a document, or null when they can. */
+export function uploadProblem(input: Buffer, mimeType: string | null): string | null {
+  if (!mimeType || !ALLOWED.has(mimeType)) return 'Upload a PDF, image or Word document';
+  if (input.length === 0) return 'The file is empty';
+  if (input.length > config.UPLOAD_MAX_MB * 1024 * 1024) return `File is larger than ${config.UPLOAD_MAX_MB} MB`;
+  if (!looksLike(mimeType, input)) return 'The file content does not match its type';
+  return null;
+}
+
+/** A second copy of a stored file, for a row that must own its file (a hire's CV). */
+export async function copyUpload(tx: DbOrTx, storedName: string): Promise<string | null> {
+  const id = dbId(storedName);
+  if (!id) return null;
+  const [f] = await tx.select().from(storedFiles).where(eq(storedFiles.id, id));
+  if (!f) return null;
+  const [row] = await tx
+    .insert(storedFiles)
+    .values({
+      fileName: f.fileName,
+      mimeType: f.mimeType,
+      originalSize: f.originalSize,
+      servedSize: f.servedSize,
+      storedSize: f.storedSize,
+      encoding: f.encoding,
+      sha256: f.sha256,
+      data: f.data,
+    })
+    .returning({ id: storedFiles.id });
+  return `db:${row.id}`;
+}
+
 /** Reads a multipart file, checks it, compresses it and stores it in the database. */
 export async function saveUpload(file: MultipartFile, tx: DbOrTx = db): Promise<SavedUpload> {
   if (!ALLOWED.has(file.mimetype)) {

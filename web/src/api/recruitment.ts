@@ -1,6 +1,7 @@
 /** Typed fetchers and shapes for the Recruitment / ATS API (/api/v1/recruitment). */
 import { api, downloadUrl, type Paged } from '../lib/api';
 import type { ElsewhereRecord } from '../components/Elsewhere';
+import type { CandidateDocument, HereRecord, Intake } from './apply';
 
 export const STAGES = [
   'application_received',
@@ -156,6 +157,10 @@ export interface Application {
   ownerName: string | null;
   nextFollowupDate: string | null;
   hiredSipId: string | null;
+  /** set when the applicant sent this application through an application link */
+  applyLinkId?: number | null;
+  linkLabel?: string | null;
+  intake?: Intake | null;
   daysInStage: number;
   createdAt: string;
   updatedAt: string;
@@ -203,6 +208,9 @@ export interface CandidateDetail {
   candidate: Candidate;
   /** the same person as an employee of another company, matched on CNIC or phone */
   elsewhere: ElsewhereRecord[];
+  /** the same person as an employee of this company (not the record hired from this candidate) */
+  inCompany: HereRecord[];
+  documents: CandidateDocument[];
   applications: Application[];
   stageHistory: StageEvent[];
   interviews: Interview[];
