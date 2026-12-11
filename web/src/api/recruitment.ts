@@ -1,5 +1,6 @@
 /** Typed fetchers and shapes for the Recruitment / ATS API (/api/v1/recruitment). */
 import { api, downloadUrl, type Paged } from '../lib/api';
+import type { ElsewhereRecord } from '../components/Elsewhere';
 
 export const STAGES = [
   'application_received',
@@ -120,6 +121,7 @@ export interface CandidateInput {
   country?: string | null;
   gender?: string | null;
   dateOfBirth?: string | null;
+  cnic?: string | null;
   source?: string | null;
   notes?: string | null;
 }
@@ -199,6 +201,8 @@ export interface Communication {
 
 export interface CandidateDetail {
   candidate: Candidate;
+  /** the same person as an employee of another company, matched on CNIC or phone */
+  elsewhere: ElsewhereRecord[];
   applications: Application[];
   stageHistory: StageEvent[];
   interviews: Interview[];

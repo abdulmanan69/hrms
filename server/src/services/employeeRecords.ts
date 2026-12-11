@@ -29,6 +29,7 @@ import { notify, writeAudit } from '../lib/audit.js';
 import { ConflictError, NotFoundError } from '../lib/errors.js';
 import { activationBlockers } from './employees.js';
 import { fullName, userIdForSip } from './people.js';
+import { recordsElsewhere } from './elsewhere.js';
 
 type Employee = typeof employees.$inferSelect;
 type Actor = Parameters<typeof writeAudit>[1];
@@ -374,6 +375,11 @@ export async function employeeDetail(tx: DbOrTx, auth: AuthContext, sipId: strin
   const blockers = row.emp.status === 'active' ? [] : await activationBlockers(tx, sipId);
   const show = canSeeSensitive(auth, sipId);
   const { createdBy: _c, ...emp } = row.emp;
+  // the same person at a sister company (matched on CNIC or phone); for HR, not for the person's own profile
+  const elsewhere =
+    can(auth, 'employees.view') || can(auth, 'employees.manage')
+      ? await recordsElsewhere({ cnic: row.emp.cnic, phones: [row.emp.phone, row.emp.altPhone] }, auth.companyId)
+      : [];
   return {
     ...redact(emp, show),
     name: fullName(row.emp),
@@ -387,6 +393,7 @@ export async function employeeDetail(tx: DbOrTx, auth: AuthContext, sipId: strin
     blockers,
     requiredDocuments: REQUIRED_DOCUMENTS,
     documents,
+    elsewhere,
   };
 }
 

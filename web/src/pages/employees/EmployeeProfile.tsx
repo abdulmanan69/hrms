@@ -20,6 +20,7 @@ import {
   toast,
 } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
+import { ElsewhereAlert } from '../../components/Elsewhere';
 import { date, dateTime, label } from '../../lib/format';
 import { empKeys, employeesApi, type DocumentType, type EmployeeDetail } from '../../api/employees';
 import { EmployeeSalaryPanel } from '../payroll/EmployeeSalaryPanel';
@@ -147,6 +148,8 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
           )}
         </div>
       </div>
+
+      <ElsewhereAlert records={emp.elsewhere} className="mb-6" />
 
       {emp.status === 'pending' && (
         <div className="card mb-6 flex flex-wrap items-start gap-4 border-warn/30 bg-warn-soft/40 px-5 py-4">

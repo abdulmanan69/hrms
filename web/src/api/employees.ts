@@ -1,5 +1,6 @@
 /** Typed fetchers for the employee register (server: routes/employees.ts). */
 import { api, downloadUrl, upload, type Paged } from '../lib/api';
+import type { ElsewhereRecord } from '../components/Elsewhere';
 
 export type EmployeeStatus = 'pending' | 'active' | 'inactive';
 export type EmploymentStatus = 'probation' | 'contractual' | 'permanent';
@@ -49,6 +50,8 @@ export interface EmployeeDocument {
 }
 
 export interface EmployeeDetail {
+  /** the same person as an employee of another company; empty for people who may not see it */
+  elsewhere?: ElsewhereRecord[];
   sipId: string;
   sourceCandidateId: number | null;
   firstName: string;

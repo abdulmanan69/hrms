@@ -14,6 +14,7 @@ import {
   type Interview,
 } from '../../api/recruitment';
 import { ApiError } from '../../lib/api';
+import { ElsewhereAlert } from '../../components/Elsewhere';
 import { useAuth } from '../../lib/auth';
 import { date, dateTime, label, relative, todayISO } from '../../lib/format';
 import {
@@ -137,6 +138,8 @@ export function CandidateProfile() {
         }
       />
 
+      <ElsewhereAlert records={d.elsewhere} className="mb-4" />
+
       {/* min-w-0: columns may shrink below their content, so wide tables scroll inside their card on phones */}
       <div className="grid gap-4 xl:grid-cols-3 [&>*]:min-w-0">
         <div className="space-y-4 xl:col-span-2">
@@ -173,6 +176,7 @@ export function CandidateProfile() {
         application={dialog?.kind === 'hire' ? dialog.app : null}
         candidateName={c.name}
         candidateCnic={c.cnic}
+        elsewhere={d.elsewhere}
       />
       <ScheduleInterviewModal
         open={dialog?.kind === 'schedule'}

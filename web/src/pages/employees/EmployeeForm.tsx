@@ -7,6 +7,7 @@ import { cnicInput, label, todayISO } from '../../lib/format';
 import { EMPLOYMENT_STATUSES, empKeys, employeesApi, type EmployeeDetail, type EmployeeInput, type EmploymentStatus } from '../../api/employees';
 import { useInvalidateEmployees } from './parts';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
+import { ElsewhereCheck } from '../../components/Elsewhere';
 
 type FormState = Record<
   | 'firstName'
@@ -220,6 +221,8 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
           </>
         }
       />
+
+      <ElsewhereCheck cnic={f.cnic} phones={[f.phone, f.altPhone]} className="mb-6" />
 
       {save.error && (
         <div className="mb-6">

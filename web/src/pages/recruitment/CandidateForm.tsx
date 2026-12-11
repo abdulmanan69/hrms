@@ -5,9 +5,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { SOURCE_HINT, orgApi, recruitmentApi, type Candidate, type CandidateInput } from '../../api/recruitment';
 import { useAuth } from '../../lib/auth';
-import { todayISO } from '../../lib/format';
+import { cnicInput, todayISO } from '../../lib/format';
 import { Field, FormError, Modal, toast } from '../../components/ui';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
+import { ElsewhereCheck } from '../../components/Elsewhere';
 import { DuplicateNotice, duplicateOf, invalidateRecruitment, usePositions, useRecruitUsers } from './shared';
 
 type Form = Required<{ [K in keyof CandidateInput]: string }>;
@@ -27,6 +28,7 @@ const EMPTY: Form = {
   country: 'Pakistan',
   gender: '',
   dateOfBirth: '',
+  cnic: '',
   source: '',
   notes: '',
 };
@@ -34,6 +36,8 @@ const EMPTY: Form = {
 function fromCandidate(c: Candidate): Form {
   const out = { ...EMPTY };
   for (const k of Object.keys(EMPTY) as Array<keyof Form>) out[k] = (c[k] as string | null) ?? '';
+  // a CNIC shown masked (*****-*******-1) is not the real value: leave the box empty
+  if (out.cnic.includes('*')) out.cnic = '';
   return out;
 }
 
@@ -83,6 +87,8 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
   const m = useMutation({
     mutationFn: (force: boolean) => {
       const input = toInput(f);
+      // an empty box over a masked CNIC means "not changed", not "clear it"
+      if (candidate?.cnic?.includes('*') && !f.cnic.trim()) delete input.cnic;
       if (editing) return recruitmentApi.updateCandidate(candidate!.id, { ...input, force }).then((c) => ({ id: c.id }));
       return recruitmentApi
         .createCandidate({
@@ -137,6 +143,7 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
           m.mutate(false);
         }}
       >
+        <ElsewhereCheck cnic={f.cnic} phones={[f.phone, f.altPhone]} />
         <section className="space-y-4">
           <p className="text-sm font-medium">Identity</p>
           <div className="grid gap-4 sm:grid-cols-[1fr_80px_1fr]">
@@ -176,6 +183,19 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
             </Field>
             <Field label="Alternate phone">
               <input type="tel" className="input num" value={f.altPhone} onChange={set('altPhone')} />
+            </Field>
+            <Field
+              label="CNIC"
+              hint={candidate?.cnic?.includes('*') ? 'One is on file. Type a new one only to replace it' : 'Checked against the other companies as you type'}
+            >
+              <input
+                className="input num"
+                inputMode="numeric"
+                maxLength={15}
+                placeholder="35202-1234567-1"
+                value={f.cnic}
+                onChange={(e) => setF((x) => ({ ...x, cnic: cnicInput(e.target.value) }))}
+              />
             </Field>
           </div>
         </section>

@@ -38,6 +38,7 @@ import { config } from '../config.js';
 import { createEmployee } from '../services/employees.js';
 import { checkReferences, type EmployeeInput } from '../services/employeeRecords.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
+import { elsewhereLine, recordsElsewhere } from '../services/elsewhere.js';
 import {
   BOARD_STAGES,
   CLOSED_STATUSES,
@@ -207,6 +208,21 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
   const manage = { preHandler: requirePermission('recruitment.manage') };
 
   /* ---------------- Lookups ---------------- */
+
+  /**
+   * Is this person an employee, now or before, of another company here?
+   * Asked by the candidate, hire and employee forms as the CNIC or phone is
+   * typed. Matches on a full CNIC or a full phone number only.
+   */
+  app.post('/elsewhere', { preHandler: requirePermission('recruitment.manage', 'employees.manage') }, async (req) => {
+    const body = z
+      .object({
+        cnic: z.string().trim().max(30).nullish(),
+        phones: z.array(z.string().trim().max(40).nullable()).max(4).optional(),
+      })
+      .parse(req.body);
+    return { data: await recordsElsewhere({ cnic: body.cnic, phones: body.phones }, req.auth.companyId) };
+  });
 
   /** Active users for owner and interviewer pickers; recruiters first. */
   app.get('/users', view, async () => {
@@ -477,7 +493,17 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       }
       return { candidate: cand, application };
     });
-    return reply.status(201).send({ ...result, candidate: maskCnic(req, result.candidate) });
+    // tell HR when the applicant is, or was, an employee of another company here
+    const elsewhere = await recordsElsewhere({ cnic: result.candidate.cnic, phones: [result.candidate.phone, result.candidate.altPhone] }, req.auth.companyId);
+    if (elsewhere.length) {
+      const who = await userIdsWithPermission(db, 'recruitment.manage');
+      await notify(db, [...who, req.auth.userId], {
+        title: `${fullName(result.candidate)} is on record at another company`,
+        body: elsewhere.map((r) => elsewhereLine(r)).join('; ').slice(0, 480),
+        link: `/recruitment/candidates/${result.candidate.id}`,
+      });
+    }
+    return reply.status(201).send({ ...result, candidate: maskCnic(req, result.candidate), elsewhere });
   });
 
   app.get('/candidates/:id', view, async (req) => {
@@ -550,6 +576,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
     const posById = new Map(apps.map((a) => [a.id, a.positionApplied]));
     return {
       candidate: { ...maskCnic(req, cand), code: candidateCode(cand.id), name: fullName(cand) },
+      elsewhere: await recordsElsewhere({ cnic: cand.cnic, phones: [cand.phone, cand.altPhone] }, req.auth.companyId),
       applications: apps,
       stageHistory: history,
       interviews: ivs.map((i) => ({

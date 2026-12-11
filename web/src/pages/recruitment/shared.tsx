@@ -27,6 +27,7 @@ import {
 import { ApiError } from '../../lib/api';
 import { cnicInput, date, initials, label, todayISO } from '../../lib/format';
 import { Field, FormError, Modal, Segmented, SipId, toast } from '../../components/ui';
+import { ElsewhereAlert, ElsewhereCheck, type ElsewhereRecord } from '../../components/Elsewhere';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
 /* ------------------------------------------------------------------ */
@@ -562,12 +563,15 @@ export function HireModal({
   application,
   candidateName,
   candidateCnic,
+  elsewhere,
 }: {
   open: boolean;
   onClose: () => void;
   application: Application | null;
   candidateName: string;
   candidateCnic: string | null;
+  /** the candidate's records at other companies, shown again before hiring */
+  elsewhere?: ElsewhereRecord[];
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -656,6 +660,8 @@ export function HireModal({
         <p className="text-sm text-ink-2">
           Creates the employee record with a new SIP ID. Name, contact and address carry over from the candidate.
         </p>
+        <ElsewhereAlert records={elsewhere} />
+        <ElsewhereCheck cnic={f.cnic} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Joining date" required>
             <input type="date" className="input" value={f.dateOfJoining} onChange={(e) => set('dateOfJoining', e.target.value)} required />
