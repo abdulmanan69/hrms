@@ -248,8 +248,10 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
         <canvas
           ref={ref}
           aria-label="Signature box"
-          className="h-40 w-full touch-none rounded-lg border border-dashed border-line bg-surface"
+          className="h-40 w-full touch-none select-none rounded-lg border border-dashed border-line bg-surface"
           onPointerDown={(e) => {
+            // keeps a stroke that leaves the box from selecting the text around it
+            e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
             drawing.current = true;
             const ctx = e.currentTarget.getContext('2d');
