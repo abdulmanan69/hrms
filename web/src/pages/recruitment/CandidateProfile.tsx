@@ -432,6 +432,8 @@ function HereAlert({ records }: { records: HereRecord[] | undefined }) {
   );
 }
 
+const DOC_LABEL: Record<string, string> = { resume: 'CV', offer_letter: 'Signed offer letter', cnic: 'CNIC front', cnic_back: 'CNIC back', other: 'Document' };
+
 function DocumentsCard({ candidateId, documents, canManage }: { candidateId: number; documents: CandidateDocument[]; canManage: boolean }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -456,13 +458,13 @@ function DocumentsCard({ candidateId, documents, canManage }: { candidateId: num
   return (
     <Card>
       <CardHead
-        title="CV"
+        title="Documents"
         meta={documents.length > 1 ? `${documents.length} files, newest first` : undefined}
         actions={
           canManage && (
             <button className="btn-ghost btn-sm" disabled={upload.isPending} onClick={() => input.current?.click()}>
               <Upload {...ICON} />
-              {upload.isPending ? 'Uploading' : 'Upload'}
+              {upload.isPending ? 'Uploading' : 'Upload CV'}
             </button>
           )
         }
@@ -480,18 +482,24 @@ function DocumentsCard({ candidateId, documents, canManage }: { candidateId: num
         }}
       />
       {documents.length === 0 ? (
-        <p className="px-5 pb-5 text-sm text-ink-3">No CV on file. It is attached here when the candidate applies through a link, or you can upload it.</p>
+        <p className="px-5 pb-5 text-sm text-ink-3">Nothing on file. The CV is attached here when the candidate applies through a link; the signed offer and CNIC arrive when they sign the offer.</p>
       ) : (
         <ul className="divide-y divide-line border-t border-line">
           {documents.map((doc) => (
             <li key={doc.id} className="flex items-center gap-3 px-5 py-3">
-              <FileText {...ICON} className="shrink-0 text-ink-3" />
+              {doc.mimeType.startsWith('image/') ? (
+                <a href={applyApi.documentUrl(candidateId, doc.id)} target="_blank" rel="noreferrer" title="Open full size" className="shrink-0">
+                  <img src={applyApi.documentUrl(candidateId, doc.id)} alt={doc.fileName} loading="lazy" className="h-14 w-[88px] rounded-md border border-line bg-raised object-cover" />
+                </a>
+              ) : (
+                <FileText {...ICON} className="shrink-0 text-ink-3" />
+              )}
               <div className="min-w-0 flex-1">
                 <a className="block truncate text-sm font-medium hover:underline" href={applyApi.documentUrl(candidateId, doc.id)} target="_blank" rel="noreferrer">
                   {doc.fileName}
                 </a>
                 <p className="text-xs text-ink-3">
-                  {fileSize(doc.sizeBytes)} · {doc.uploadedByName ? `Uploaded by ${doc.uploadedByName}` : 'Sent by the applicant'} {relative(doc.uploadedAt)}
+                  {DOC_LABEL[doc.type] ?? 'Document'} · {fileSize(doc.sizeBytes)} · {doc.uploadedByName ? `Uploaded by ${doc.uploadedByName}` : 'Sent by the applicant'} {relative(doc.uploadedAt)}
                 </p>
               </div>
               {canManage && (

@@ -120,7 +120,7 @@ export interface Submission extends Omit<Intake, 'linkLabel'> {
 
 export interface CandidateDocument {
   id: number;
-  type: 'resume' | 'other';
+  type: 'resume' | 'offer_letter' | 'cnic' | 'cnic_back' | 'other';
   fileName: string;
   mimeType: string;
   sizeBytes: number;

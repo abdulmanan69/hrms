@@ -10,15 +10,15 @@ import { CheckCircle2, Eraser, Loader2 } from 'lucide-react';
 import { API_BASE, ApiError } from '../../lib/api';
 import type { PublicOffer } from '../../api/recruitment';
 import { date, dateTime, money } from '../../lib/format';
+import { CardPhotoField, type CardPhoto } from './CardScanner';
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+async function call<T>(path: string, body?: FormData): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}/public${path}`, {
       method: body ? 'POST' : 'GET',
       credentials: 'omit',
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      body,
     });
   } catch {
     throw new ApiError(0, 'offline', 'Could not reach the server. Check your internet and try again');
@@ -43,6 +43,8 @@ export function Offer() {
   const [name, setName] = useState('');
   const [agree, setAgree] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
+  const [front, setFront] = useState<CardPhoto | null>(null);
+  const [back, setBack] = useState<CardPhoto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [signedAt, setSignedAt] = useState<string | null>(null);
@@ -76,12 +78,21 @@ export function Offer() {
 
   const send = async () => {
     setError(null);
+    if (!front) return setError('Add a photo of the front of your CNIC');
+    if (!back) return setError('Add a photo of the back of your CNIC');
     if (!signature) return setError('Draw your signature in the box');
     if (name.trim().length < 3) return setError('Type your full name');
     if (!agree) return setError('Tick the box to accept the offer');
     setBusy(true);
     try {
-      const done = await call<{ acceptedAt: string }>(`/offer/${encodeURIComponent(token)}/accept`, { signedName: name.trim(), signature, agree: true });
+      // fields first: the server reads them before the two photos
+      const body = new FormData();
+      body.append('signedName', name.trim());
+      body.append('signature', signature);
+      body.append('agree', 'true');
+      body.append('cnicFront', front.blob, 'cnic-front.jpg');
+      body.append('cnicBack', back.blob, 'cnic-back.jpg');
+      const done = await call<{ acceptedAt: string }>(`/offer/${encodeURIComponent(token)}/accept`, body);
       setSignedAt(done.acceptedAt);
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -99,7 +110,7 @@ export function Offer() {
           <CheckCircle2 size={36} strokeWidth={1.5} className="mx-auto text-good" />
           <h1 className="mt-3 text-xl font-medium">Offer accepted</h1>
           <p className="mx-auto mt-2 max-w-sm text-sm text-ink-2">
-            Signed{(signedAt ? name.trim() : o.signedName) ? ` by ${signedAt ? name.trim() : o.signedName}` : ''} on {dateTime(accepted)}. {o.company} has your signed offer and will contact you about joining.
+            Signed{(signedAt ? name.trim() : o.signedName) ? ` by ${signedAt ? name.trim() : o.signedName}` : ''} on {dateTime(accepted)}. {o.company} has your signed offer and your CNIC, and will contact you about joining.
           </p>
           <p className="mt-4 text-xs text-ink-3">You can close this page now.</p>
         </div>
@@ -119,6 +130,9 @@ export function Offer() {
           <Line label="Position" value={o.position} />
           <Line label="Monthly salary" value={`PKR ${money(o.amount)}`} strong note="Gross, before deductions" />
           <Line label="Joining date" value={o.joiningDate ? date(o.joiningDate) : 'To be agreed'} />
+          {o.trainingStart && (
+            <Line label="Training" value={o.trainingEnd && o.trainingEnd !== o.trainingStart ? `${date(o.trainingStart)} to ${date(o.trainingEnd)}` : date(o.trainingStart)} />
+          )}
         </dl>
         <h2 className="mt-5 text-sm font-medium">Terms</h2>
         <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink-2">{o.terms}</p>
@@ -133,7 +147,13 @@ export function Offer() {
             if (!busy) void send();
           }}
         >
-          <h2 className="text-sm font-medium">Sign to accept</h2>
+          <h2 className="text-sm font-medium">1. Your CNIC</h2>
+          <p className="mt-1 text-sm text-ink-2">Scan both sides of your original CNIC. Every word must be easy to read.</p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <CardPhotoField label="Front of the CNIC" hint="front side" value={front} onChange={setFront} />
+            <CardPhotoField label="Back of the CNIC" hint="back side" value={back} onChange={setBack} />
+          </div>
+          <h2 className="mt-7 border-t border-line pt-6 text-sm font-medium">2. Sign to accept</h2>
           <p className="mt-1 text-sm text-ink-2">Draw your signature with your finger or the mouse, then type your name.</p>
           <div className="mt-4">
             <SignaturePad onChange={setSignature} />

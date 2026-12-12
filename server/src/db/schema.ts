@@ -411,6 +411,9 @@ export interface ApplicationOffer {
   /** monthly gross salary offered, PKR */
   amount: number;
   joiningDate: string | null;
+  /** the training period, when there is one; the end is optional */
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   /** the terms the candidate reads and signs under */
   terms: string;
   madeBy: number | null;
@@ -477,7 +480,7 @@ export const candidateDocuments = pgTable(
     id: serial('id').primaryKey(),
     companyId: companyId(),
     candidateId: integer('candidate_id').notNull(),
-    type: text('type').$type<'resume' | 'offer_letter' | 'other'>().notNull().default('resume'),
+    type: text('type').$type<'resume' | 'offer_letter' | 'cnic' | 'cnic_back' | 'other'>().notNull().default('resume'),
     fileName: text('file_name').notNull(),
     /** 'db:<stored_files.id>' */
     storedName: text('stored_name').notNull(),

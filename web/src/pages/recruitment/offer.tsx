@@ -18,6 +18,8 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
   const defaults = useQuery({ queryKey: ['recruitment', 'offer', 'defaults'], queryFn: recruitmentApi.offerDefaults, enabled: open, staleTime: 60_000 });
   const [amount, setAmount] = useState('');
   const [joining, setJoining] = useState('');
+  const [trainFrom, setTrainFrom] = useState('');
+  const [trainTo, setTrainTo] = useState('');
   const [terms, setTerms] = useState('');
   const [saveTerms, setSaveTerms] = useState(false);
   const changing = !!application?.offer;
@@ -27,6 +29,8 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
     if (!open) return;
     setAmount(application?.offer ? money(application.offer.amount) : '');
     setJoining(application?.offer?.joiningDate ?? '');
+    setTrainFrom(application?.offer?.trainingStart ?? '');
+    setTrainTo(application?.offer?.trainingEnd ?? '');
     setTerms(application?.offer?.terms ?? '');
     setSaveTerms(false);
     // only when the dialog opens
@@ -41,7 +45,16 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
     mutationFn: () => {
       const n = Number(amount.replace(/[^\d]/g, ''));
       if (!n) throw new Error('Enter the monthly salary to offer');
-      return recruitmentApi.makeOffer(application!.id, { amount: n, joiningDate: joining || null, terms: terms.trim() || null, saveTerms });
+      if (trainTo && !trainFrom) throw new Error('Pick the day the training starts');
+      if (trainFrom && trainTo && trainTo < trainFrom) throw new Error('The training cannot end before it starts');
+      return recruitmentApi.makeOffer(application!.id, {
+        amount: n,
+        joiningDate: joining || null,
+        trainingStart: trainFrom || null,
+        trainingEnd: trainFrom ? trainTo || null : null,
+        terms: terms.trim() || null,
+        saveTerms,
+      });
     },
     onSuccess: (r) => {
       invalidateRecruitment(qc);
@@ -81,6 +94,14 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
           </Field>
           <Field label="Joining date" hint="Optional">
             <input type="date" className="input" value={joining} onChange={(e) => setJoining(e.target.value)} />
+          </Field>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Training starts" hint="Optional. Goes into the message, the offer and the signed letter">
+            <input type="date" className="input" value={trainFrom} onChange={(e) => setTrainFrom(e.target.value)} />
+          </Field>
+          <Field label="Training ends" hint="Optional. Leave empty for one day">
+            <input type="date" className="input" value={trainTo} min={trainFrom || undefined} onChange={(e) => setTrainTo(e.target.value)} />
           </Field>
         </div>
         <Field label="Terms the candidate signs under" hint="Shown on the offer and printed on the signed letter">
@@ -127,6 +148,11 @@ export function OfferBlock({
             <span className="num text-base font-medium">PKR {money(offer.amount)}</span> <span className="text-ink-2">a month</span>
             {offer.joiningDate && <span className="text-ink-2"> · joining {date(offer.joiningDate)}</span>}
           </p>
+          {offer.trainingStart && (
+            <p className="mt-0.5 text-sm text-ink-2">
+              Training {offer.trainingEnd && offer.trainingEnd !== offer.trainingStart ? `${date(offer.trainingStart)} to ${date(offer.trainingEnd)}` : date(offer.trainingStart)}
+            </p>
+          )}
           <p className="mt-1 text-xs text-ink-3">
             Set by {offer.madeByName ?? 'a user'} on {dateTime(offer.madeAt)}
           </p>
@@ -153,7 +179,7 @@ export function OfferBlock({
           <MessageBox
             label="Send the candidate their offer. When they sign it, the application moves to Offer accepted by itself"
             phone={candidatePhone}
-            text={offerMessage({ name: candidateName, position: app.positionApplied, company: user?.companyName ?? 'our company', amount: offer.amount, joiningDate: offer.joiningDate, url })}
+            text={offerMessage({ name: candidateName, position: app.positionApplied, company: user?.companyName ?? 'our company', amount: offer.amount, joiningDate: offer.joiningDate, trainingStart: offer.trainingStart, trainingEnd: offer.trainingEnd, url })}
           />
           <button className="btn-ghost btn-sm mt-2" onClick={() => void copyText(url, 'Offer link copied')}>
             <Link2 {...ICON} size={14} /> Copy only the link

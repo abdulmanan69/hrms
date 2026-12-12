@@ -183,6 +183,8 @@ export interface Offer {
   /** monthly gross, PKR */
   amount: number;
   joiningDate: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   terms: string;
   madeByName: string | null;
   madeAt: string;
@@ -194,6 +196,8 @@ export interface Offer {
 export interface OfferInput {
   amount: number;
   joiningDate?: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   terms?: string | null;
   saveTerms?: boolean;
 }
@@ -206,6 +210,8 @@ export interface PublicOffer {
   position: string;
   amount: number;
   joiningDate: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   terms: string;
   offeredOn: string;
   state: 'open' | 'accepted' | 'closed';

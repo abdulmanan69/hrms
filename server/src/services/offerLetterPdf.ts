@@ -16,6 +16,8 @@ export interface OfferLetterData {
   /** monthly gross, PKR */
   amount: number;
   joiningDate: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   terms: string;
   offeredBy: string | null;
   offeredOn: string;
@@ -92,6 +94,7 @@ export function renderOfferLetter(d: OfferLetterData): Promise<Buffer> {
     row('Position', plain(d.position));
     row('Monthly gross salary', `PKR ${pkr.format(d.amount)}`, amountInWords(d.amount));
     row('Joining date', d.joiningDate ? day(d.joiningDate) : 'To be agreed');
+    if (d.trainingStart) row('Training', d.trainingEnd && d.trainingEnd !== d.trainingStart ? `${day(d.trainingStart)} to ${day(d.trainingEnd)}` : day(d.trainingStart));
     rule();
 
     doc.font('Helvetica-Bold').fontSize(10).fillColor(INK).text('Terms', L, doc.y, { width: W });

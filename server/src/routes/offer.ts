@@ -11,7 +11,8 @@
  *
  * Public, mounted at /api/v1/public:
  *   GET  /offer/:token                 the offer to show
- *   POST /offer/:token/accept          sign it { signedName, signature (PNG data URL), agree }
+ *   POST /offer/:token/accept          sign it: multipart with signedName, signature (PNG data URL),
+ *                                      agree, and the photos cnicFront and cnicBack
  */
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -23,7 +24,8 @@ import { applications, candidateDocuments, candidates, companies, interviews, st
 import { can, requirePermission } from '../auth/plugin.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
-import { storeBuffer, uploadProblem } from '../lib/uploads.js';
+import { storeBuffer, uploadMime, uploadProblem } from '../lib/uploads.js';
+import { scanIdCard } from '../services/idScan.js';
 import { logoDataUrl, logoPng } from '../services/logo.js';
 import { renderOfferLetter } from '../services/offerLetterPdf.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
@@ -39,9 +41,11 @@ const fmtWhen = new Intl.DateTimeFormat('en-GB', { timeZone: config.TZ_BUSINESS,
 export const offerFields = {
   amount: z.number().int('must be a whole number of rupees').min(1000, 'looks too low for a monthly salary').max(100_000_000),
   joiningDate: optDate,
+  trainingStart: optDate,
+  trainingEnd: optDate,
   terms: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), z.string().trim().max(4000).nullable().optional()),
 };
-export type OfferInput = { amount: number; joiningDate?: string | null; terms?: string | null };
+export type OfferInput = { amount: number; joiningDate?: string | null; trainingStart?: string | null; trainingEnd?: string | null; terms?: string | null };
 
 /** Is this user on the panel of an interview for the application? */
 export async function isInterviewerOf(tx: Tx | typeof db, applicationId: number, userId: number): Promise<boolean> {
@@ -63,9 +67,15 @@ export async function makeOffer(tx: Tx, req: FastifyRequest, current: AppRow, ca
     throw new ConflictError(`${fullName(cand)} has already accepted the offer; it can no longer be changed`);
   }
   const terms = input.terms?.trim() || current.offer?.terms || (await getSetting(tx, 'offer')).terms;
+  // left out (the interviewer's evaluation form has no training dates): keep what HR already set
+  const trainingStart = input.trainingStart !== undefined ? input.trainingStart : (current.offer?.trainingStart ?? null);
+  const trainingEnd = trainingStart ? (input.trainingEnd !== undefined ? input.trainingEnd : (current.offer?.trainingEnd ?? null)) : null;
+  if (trainingStart && trainingEnd && trainingEnd < trainingStart) throw new ValidationError('The training cannot end before it starts');
   const offer: ApplicationOffer = {
     amount: input.amount,
     joiningDate: input.joiningDate ?? null,
+    trainingStart,
+    trainingEnd,
     terms,
     madeBy: req.auth.userId,
     madeByName: req.auth.name ?? null,
@@ -191,6 +201,8 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
       position: a.positionApplied,
       amount: offer.amount,
       joiningDate: offer.joiningDate,
+      trainingStart: offer.trainingStart ?? null,
+      trainingEnd: offer.trainingEnd ?? null,
       terms: offer.terms,
       offeredOn: offer.madeAt,
       state: stateOf(a),
@@ -204,13 +216,36 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
     { config: { rateLimit: { max: 10, timeWindow: '10 minutes', keyGenerator: (req) => `offer:${req.ip}` } } },
     async (req, reply) => {
       const found = await findOffer(tokenParam.parse(req.params).token);
+      // the signature and name travel as fields, the two sides of the CNIC as files
+      if (!req.isMultipart()) throw new ValidationError('Add photos of the front and back of your CNIC');
+      const fields: Record<string, string> = {};
+      const photos: Record<string, { buffer: Buffer; mime: string | null }> = {};
+      for await (const part of req.parts({ limits: { files: 2, fileSize: config.UPLOAD_MAX_MB * 1024 * 1024 } })) {
+        if (part.type !== 'file') {
+          fields[part.fieldname] = String(part.value);
+          continue;
+        }
+        if ((part.fieldname !== 'cnicFront' && part.fieldname !== 'cnicBack') || photos[part.fieldname]) {
+          part.file.resume();
+          continue;
+        }
+        try {
+          photos[part.fieldname] = { buffer: await part.toBuffer(), mime: uploadMime(part.filename, part.mimetype) };
+        } catch {
+          throw new ValidationError(`A CNIC photo is larger than ${config.UPLOAD_MAX_MB} MB. Take it again`);
+        }
+      }
       const body = z
         .object({
           signedName: z.string().trim().min(3, 'Type your full name').max(80),
           signature: z.string().max(900_000),
-          agree: z.literal(true, { errorMap: () => ({ message: 'Tick the box to accept the offer' }) }),
+          agree: z.literal('true', { errorMap: () => ({ message: 'Tick the box to accept the offer' }) }),
         })
-        .parse(req.body);
+        .parse(fields);
+      if (!photos.cnicFront) throw new ValidationError('Add a photo of the front of your CNIC');
+      if (!photos.cnicBack) throw new ValidationError('Add a photo of the back of your CNIC');
+      const cnicFront = await scanIdCard(photos.cnicFront.buffer, photos.cnicFront.mime ?? '', 'front');
+      const cnicBack = await scanIdCard(photos.cnicBack.buffer, photos.cnicBack.mime ?? '', 'back');
       const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(body.signature);
       if (!m) throw new ValidationError('Draw your signature in the box');
       const signature = Buffer.from(m[1], 'base64');
@@ -232,6 +267,8 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
             position: current.positionApplied,
             amount: offer.amount,
             joiningDate: offer.joiningDate,
+            trainingStart: offer.trainingStart ?? null,
+            trainingEnd: offer.trainingEnd ?? null,
             terms: offer.terms,
             offeredBy: offer.madeByName,
             offeredOn: offer.madeAt.slice(0, 10),
@@ -258,6 +295,22 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
             uploadedBy: null,
           })
           .returning({ id: candidateDocuments.id });
+        // the CNIC the candidate photographed while signing, kept beside the letter
+        for (const [type, scan, label] of [
+          ['cnic', cnicFront, 'CNIC front'],
+          ['cnic_back', cnicBack, 'CNIC back'],
+        ] as const) {
+          const kept = await storeBuffer(tx, scan, `${label} - ${fullName(found.cand)}.jpg`, 'image/jpeg', { asIs: true });
+          await tx.insert(candidateDocuments).values({
+            candidateId: found.cand.id,
+            type,
+            fileName: kept.fileName,
+            storedName: kept.storedName,
+            mimeType: kept.mimeType,
+            sizeBytes: kept.sizeBytes,
+            uploadedBy: null,
+          });
+        }
         const signed = { ...offer, acceptedAt: now.toISOString(), signedName: body.signedName, signedIp: req.ip ?? null, documentId: doc.id };
         await tx
           .update(applications)
@@ -286,7 +339,7 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
         const who = await userIdsWithPermission(tx, 'recruitment.manage');
         await notify(tx, [...who, current.ownerRecruiterId, offer.madeBy], {
           title: `Offer accepted: ${name}`,
-          body: `${name} signed the offer for ${current.positionApplied}. The signed letter is on their page; they are ready to hire.`,
+          body: `${name} signed the offer for ${current.positionApplied}. The signed letter and both sides of the CNIC are on their page; they are ready to hire.`,
           link: `/recruitment/candidates/${found.cand.id}`,
         });
         return signed.acceptedAt;

@@ -23,6 +23,7 @@ import {
   applyLinks,
   auditTrail,
   candidates,
+  candidateDocuments,
   communications,
   departments,
   designations,
@@ -916,6 +917,27 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
           sizeBytes: cv.sizeBytes,
           uploadedBy: req.auth.userId,
         });
+      }
+      // so does the CNIC they photographed when signing the offer: the newest of each side
+      const idDocs = await tx
+        .select()
+        .from(candidateDocuments)
+        .where(and(eq(candidateDocuments.candidateId, cand.id), inArray(candidateDocuments.type, ['cnic', 'cnic_back']), isNull(candidateDocuments.deletedAt)))
+        .orderBy(desc(candidateDocuments.id));
+      for (const type of ['cnic', 'cnic_back'] as const) {
+        const doc = idDocs.find((d) => d.type === type);
+        const copy = doc ? await copyUpload(tx, doc.storedName) : null;
+        if (doc && copy) {
+          await tx.insert(employeeDocuments).values({
+            sipId: emp.sipId,
+            type,
+            fileName: doc.fileName,
+            storedName: copy,
+            mimeType: doc.mimeType,
+            sizeBytes: doc.sizeBytes,
+            uploadedBy: req.auth.userId,
+          });
+        }
       }
       const recipients = await userIdsWithPermission(tx, 'employees.manage');
       await notify(tx, recipients, {

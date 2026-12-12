@@ -42,6 +42,7 @@ const PLACEHOLDERS: Record<MessageKind, Array<{ key: string; label: string }>> =
     { key: 'company', label: 'Company' },
     { key: 'amount', label: 'Salary amount' },
     { key: 'joiningDate', label: 'Joining date' },
+    { key: 'training', label: 'Training dates' },
     { key: 'link', label: 'Signing link' },
   ],
   rejection: [
@@ -64,7 +65,7 @@ const BUILT_IN: MessageTemplates = {
   interview:
     'Dear {name},\n\nYour interview for {position} at {company} is on {date} at {time}.\nIt will be {mode}.\n\nPlease reply to confirm that you will attend.\n\n{company} HR',
   offer:
-    'Dear {name},\n\nCongratulations. {company} is pleased to offer you the position of {position} at a monthly salary of PKR {amount}, joining on {joiningDate}.\n\nOpen this link to read your offer and sign it to accept:\n{link}\n\n{company} HR',
+    'Dear {name},\n\nCongratulations. {company} is pleased to offer you the position of {position} at a monthly salary of PKR {amount}, joining on {joiningDate}.\nYour training is {training}.\n\nOpen this link to read your offer and sign it to accept. Keep your CNIC with you: the page asks for a photo of its front and back.\n{link}\n\n{company} HR',
   rejection:
     'Dear {name},\n\nThank you for your time and for your interest in the {position} position at {company}.\nAfter careful consideration, we will not be moving forward with your application this time.\n\nWe wish you the best for the future.\n\n{company} HR',
   hire:
@@ -72,7 +73,7 @@ const BUILT_IN: MessageTemplates = {
 };
 
 /** What a placeholder says when this candidate has no value for it. */
-const WHEN_EMPTY: Record<string, string> = { position: 'the position', joiningDate: 'a date we will confirm' };
+const WHEN_EMPTY: Record<string, string> = { position: 'the position', joiningDate: 'a date we will confirm', training: 'on dates we will confirm' };
 
 function fill(template: string, vars: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => (key in vars ? vars[key] || WHEN_EMPTY[key] || '' : whole));
@@ -98,13 +99,25 @@ export function interviewMessage(p: { name: string; position: string | null; com
   };
 }
 
-export function offerMessage(p: { name: string; position: string; company: string; amount: number; joiningDate: string | null; url: string }): Message {
+export function offerMessage(p: {
+  name: string;
+  position: string;
+  company: string;
+  amount: number;
+  joiningDate: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
+  url: string;
+}): Message {
+  // 'from Monday, 4 January 2027 to Friday, 8 January 2027', or 'on Monday, 4 January 2027'
+  const training = !p.trainingStart ? '' : p.trainingEnd && p.trainingEnd !== p.trainingStart ? `from ${dayOf(p.trainingStart)} to ${dayOf(p.trainingEnd)}` : `on ${dayOf(p.trainingStart)}`;
   const text = [
     `Dear ${first(p.name)},`,
     '',
     `Congratulations. ${p.company} is pleased to offer you the position of ${p.position} at a monthly salary of PKR ${money(p.amount)}${p.joiningDate ? `, joining on ${dayOf(p.joiningDate)}` : ''}.`,
+    ...(training ? [`Your training is ${training}.`] : []),
     '',
-    'Open this link to read your offer and sign it to accept:',
+    'Open this link to read your offer and sign it to accept. Keep your CNIC with you: the page asks for a photo of its front and back.',
     p.url,
     '',
     `${p.company} HR`,
@@ -119,6 +132,7 @@ export function offerMessage(p: { name: string; position: string; company: strin
       company: p.company,
       amount: money(p.amount),
       joiningDate: p.joiningDate ? dayOf(p.joiningDate) : '',
+      training,
       link: p.url,
     },
   };

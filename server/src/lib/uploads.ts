@@ -121,9 +121,12 @@ async function shrinkImage(input: Buffer, mime: string): Promise<{ data: Buffer;
   }
 }
 
-/** Compresses `input` and inserts it; returns what the owning row should store. */
-export async function storeBuffer(tx: DbOrTx, input: Buffer, fileName: string, mimeType: string): Promise<SavedUpload> {
-  const c = await withCompressionSlot(() => compress(input, fileName, mimeType));
+/**
+ * Compresses `input` and inserts it; returns what the owning row should store.
+ * `asIs` keeps an image exactly as given, for one already prepared (an identity card scan).
+ */
+export async function storeBuffer(tx: DbOrTx, input: Buffer, fileName: string, mimeType: string, opts: { asIs?: boolean } = {}): Promise<SavedUpload> {
+  const c = await withCompressionSlot(() => compress(input, fileName, mimeType, opts.asIs));
   const [row] = await tx
     .insert(storedFiles)
     .values({
@@ -147,12 +150,12 @@ export async function storeBuffer(tx: DbOrTx, input: Buffer, fileName: string, m
   };
 }
 
-async function compress(input: Buffer, fileName: string, mimeType: string) {
+async function compress(input: Buffer, fileName: string, mimeType: string, asIs = false) {
   let served = input;
   let servedMime = mimeType;
   let servedName = fileName.slice(0, 200);
 
-  if (IMAGE.has(mimeType)) {
+  if (IMAGE.has(mimeType) && !asIs) {
     const shrunk = await shrinkImage(input, mimeType);
     if (shrunk) {
       served = shrunk.data;
