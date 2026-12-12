@@ -63,6 +63,11 @@ export const ROLE_PRESETS: Record<string, { label: string; description: string; 
     description: 'Runs the hiring pipeline; reads the staff register',
     permissions: ['dashboard.view', 'recruitment.view', 'recruitment.manage', 'employees.view'],
   },
+  interviewer: {
+    label: 'Interviewer',
+    description: 'Sees candidates and their own interviews; records the outcome, sets the salary to offer or rejects',
+    permissions: ['recruitment.view'],
+  },
   finance: {
     label: 'Payroll and finance',
     description: 'Runs and approves payroll; reads staff and leave',

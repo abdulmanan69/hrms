@@ -17,7 +17,8 @@ export function Interviews() {
   const [search, setSearch] = useState('');
   const [mode, setMode] = useState('');
   const [outcome, setOutcome] = useState('');
-  const [interviewerId, setInterviewerId] = useState('');
+  // someone who only interviews starts on their own list
+  const [interviewerId, setInterviewerId] = useState(!canManage && user ? String(user.userId) : '');
   const [page, setPage] = useState(1);
   const [recording, setRecording] = useState<Interview | null>(null);
   const [messaging, setMessaging] = useState<Interview | null>(null);

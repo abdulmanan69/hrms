@@ -7,7 +7,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
-import { db, type DbOrTx } from '../db/client.js';
+import { db, type DbOrTx, type Tx } from '../db/client.js';
 import {
   APPLICATION_STATUSES,
   COMM_CHANNELS,
@@ -126,6 +126,36 @@ async function userNames(tx: DbOrTx, ids: number[]): Promise<Map<number, string>
 function maskCnic<T extends { cnic: string | null }>(req: FastifyRequest, row: T): T {
   if (!row.cnic || can(req.auth, 'employees.sensitive')) return row;
   return { ...row, cnic: `*****-*******-${row.cnic.slice(-1)}` };
+}
+
+type AppRow = typeof applications.$inferSelect;
+type CandidateRow = typeof candidates.$inferSelect;
+
+/** Closes an application as rejected at the stage it reached. `current` must be locked. */
+async function rejectApplication(tx: Tx, req: FastifyRequest, current: AppRow, cand: CandidateRow, reason: string | null): Promise<AppRow> {
+  if (current.status === 'hired') throw new ConflictError(`${fullName(cand)} is already hired`);
+  if (current.status === 'rejected') throw new ConflictError(`${fullName(cand)} is already rejected`);
+  const [after] = await tx
+    .update(applications)
+    .set({ status: 'rejected', nextFollowupDate: null, updatedAt: new Date() })
+    .where(eq(applications.id, current.id))
+    .returning();
+  await tx.insert(stageHistory).values({
+    applicationId: current.id,
+    fromStage: current.currentStage,
+    toStage: current.currentStage,
+    note: reason ? `Rejected: ${reason}` : 'Rejected',
+    userId: req.auth.userId,
+  });
+  await writeAudit(tx, req, {
+    action: 'reject',
+    entity: 'application',
+    entityId: current.id,
+    summary: `rejected ${fullName(cand)} for ${current.positionApplied} at ${stageLabel(current.currentStage)}`,
+    before: { stage: current.currentStage, status: current.status },
+    after: { stage: after.currentStage, status: after.status, reason },
+  });
+  return after;
 }
 
 /** 409 with the existing candidate, unless the caller passed force: true. */
@@ -780,29 +810,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       .parse(req.body ?? {});
     return db.transaction(async (tx) => {
       const { app: current, cand } = await loadApplication(tx, id, true);
-      if (current.status === 'hired') throw new ConflictError(`${fullName(cand)} is already hired`);
-      if (current.status === 'rejected') throw new ConflictError(`${fullName(cand)} is already rejected`);
-      const [after] = await tx
-        .update(applications)
-        .set({ status: 'rejected', nextFollowupDate: null, updatedAt: new Date() })
-        .where(eq(applications.id, id))
-        .returning();
-      await tx.insert(stageHistory).values({
-        applicationId: id,
-        fromStage: current.currentStage,
-        toStage: current.currentStage,
-        note: reason ? `Rejected: ${reason}` : 'Rejected',
-        userId: req.auth.userId,
-      });
-      await writeAudit(tx, req, {
-        action: 'reject',
-        entity: 'application',
-        entityId: id,
-        summary: `rejected ${fullName(cand)} for ${current.positionApplied} at ${stageLabel(current.currentStage)}`,
-        before: { stage: current.currentStage, status: current.status },
-        after: { stage: after.currentStage, status: after.status, reason: reason ?? null },
-      });
-      return after;
+      return withOfferPath(await rejectApplication(tx, req, current, cand, reason ?? null), true);
     });
   });
 
@@ -1055,8 +1063,11 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         followupAction: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(500).nullable().optional()),
         /** with the outcome: make the offer and move the application to Offer made */
         offer: z.object(offerFields).optional(),
+        /** with the outcome: the candidate is not selected; closes the application and tells HR */
+        reject: z.object({ reason: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(1000).nullable().optional()) }).optional(),
       })
       .parse(req.body);
+    if (body.offer && body.reject) throw new ValidationError('Choose one: make an offer or reject');
     if (body.interviewerIds) await assertActiveUsers(db, body.interviewerIds);
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(interviews).where(eq(interviews.id, id)).for('update');
@@ -1066,7 +1077,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         if (body.scheduledAt || body.mode || body.interviewerIds) throw new ForbiddenError('Only a recruiter can reschedule an interview or change its panel');
       }
       const { app: current, cand } = await loadApplication(tx, before.applicationId, true);
-      const { offer: offerInput, ...patch } = body;
+      const { offer: offerInput, reject: rejectInput, ...patch } = body;
       const [after] = await tx
         .update(interviews)
         .set({ ...patch, interviewerIds: body.interviewerIds ? [...new Set(body.interviewerIds)] : undefined })
@@ -1088,6 +1099,20 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         application = await applyStage(tx, req, current, cand, 'interview_completed', `Outcome: ${after.outcome}`);
       }
       if (offerInput) application = await makeOffer(tx, req, application, cand, offerInput);
+      if (rejectInput) {
+        application = await rejectApplication(tx, req, application, cand, rejectInput.reason ?? null);
+        // HR sends the candidate the news; the interviewer only decides
+        const who = await userIdsWithPermission(tx, 'recruitment.manage');
+        await notify(
+          tx,
+          [...who, current.ownerRecruiterId].filter((uid) => uid !== req.auth.userId),
+          {
+            title: `Rejected after interview: ${fullName(cand)}`,
+            body: `${current.positionApplied}${rejectInput.reason ? `, ${rejectInput.reason}` : ''}. Rejected by ${req.auth.name}. Copy the message and let the candidate know.`,
+            link: `/recruitment/candidates/${cand.id}`,
+          },
+        );
+      }
       const added = (body.interviewerIds ?? []).filter((uid) => !before.interviewerIds.includes(uid) && uid !== req.auth.userId);
       const moved = body.scheduledAt && body.scheduledAt.getTime() !== before.scheduledAt.getTime();
       if (added.length || moved) {

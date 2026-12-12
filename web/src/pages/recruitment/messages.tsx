@@ -43,6 +43,20 @@ export function offerMessage(p: { name: string; position: string; company: strin
   ].join('\n');
 }
 
+/** For a candidate who was not selected. It carries no link. */
+export function rejectionMessage(p: { name: string; position: string | null; company: string }): string {
+  return [
+    `Dear ${first(p.name)},`,
+    '',
+    `Thank you for your time and for your interest in ${p.position ? `the ${p.position} position at ${p.company}` : p.company}.`,
+    'After careful consideration, we will not be moving forward with your application this time.',
+    '',
+    'We wish you the best for the future.',
+    '',
+    `${p.company} HR`,
+  ].join('\n');
+}
+
 export function hireMessage(p: { name: string; company: string; designation: string | null; joiningDate: string }): string {
   return [
     `Dear ${first(p.name)},`,

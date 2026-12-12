@@ -65,6 +65,7 @@ function Guard({ perms, self, children }: { perms?: Permission[]; self?: boolean
 function Home() {
   const { user, can } = useAuth();
   if (can('dashboard.view')) return <Dashboard />;
+  if (can('recruitment.view')) return <Navigate to="/recruitment/interviews" replace />;
   if (user?.sipId) return <Navigate to="/me/profile" replace />;
   return <EmptyState title="Nothing to show yet" hint="Your account has no pages assigned. Ask an HR admin" />;
 }

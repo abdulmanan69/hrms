@@ -36,7 +36,7 @@ import {
   toast,
 } from '../../components/ui';
 import { CandidateFormModal } from './CandidateForm';
-import { MessageBox, interviewMessage } from './messages';
+import { MessageBox, interviewMessage, rejectionMessage } from './messages';
 import { OfferBlock, OfferModal } from './offer';
 import {
   FollowupDate,
@@ -55,6 +55,7 @@ import {
 type Dialog =
   | { kind: 'move' | 'reject' | 'hire' | 'offer'; app: Application }
   | { kind: 'message'; interview: Interview }
+  | { kind: 'rejected'; app: Application }
   | { kind: 'schedule'; app?: Application }
   | { kind: 'contact' | 'edit' | 'remove' | 'apply' }
   | { kind: 'outcome'; interview: Interview }
@@ -156,6 +157,8 @@ export function CandidateProfile() {
             onHire={(app) => setDialog({ kind: 'hire', app })}
             onApply={() => setDialog({ kind: 'apply' })}
             onOffer={(app) => setDialog({ kind: 'offer', app })}
+            onRejectedMessage={(app) => setDialog({ kind: 'rejected', app })}
+            history={d.stageHistory}
             candidate={c}
           />
           <InterviewsCard
@@ -189,6 +192,21 @@ export function CandidateProfile() {
         elsewhere={d.elsewhere}
       />
       <OfferModal open={dialog?.kind === 'offer'} onClose={close} application={dialog?.kind === 'offer' ? dialog.app : null} candidateName={c.name} />
+      <Modal
+        open={dialog?.kind === 'rejected'}
+        onClose={close}
+        title="Message to the candidate"
+        description={`Lets ${c.name} know they were not selected. It has no link`}
+        footer={
+          <button className="btn-secondary" onClick={close}>
+            Done
+          </button>
+        }
+      >
+        {dialog?.kind === 'rejected' && (
+          <MessageBox phone={c.phone} text={rejectionMessage({ name: c.name, position: dialog.app.positionApplied, company: user?.companyName ?? 'our company' })} />
+        )}
+      </Modal>
       <Modal
         open={dialog?.kind === 'message'}
         onClose={close}
@@ -245,9 +263,13 @@ function ApplicationsCard({
   onHire,
   onApply,
   onOffer,
+  onRejectedMessage,
+  history,
   candidate,
 }: {
   onOffer: (a: Application) => void;
+  onRejectedMessage: (a: Application) => void;
+  history: CandidateDetail['stageHistory'];
   candidate: Candidate;
   apps: Application[];
   canManage: boolean;
@@ -311,6 +333,7 @@ function ApplicationsCard({
               {a.status === 'rejected' ? 'Rejected at ' : 'At '}
               {label(a.currentStage)} for <span className="num">{a.daysInStage}</span> day{a.daysInStage === 1 ? '' : 's'}
             </p>
+            {a.status === 'rejected' && <RejectedBlock app={a} history={history} canManage={canManage} onMessage={() => onRejectedMessage(a)} />}
             {a.offer ? (
               <OfferBlock app={a} candidateName={candidate.name} candidatePhone={candidate.phone} candidateId={candidate.id} onChange={() => onOffer(a)} />
             ) : (
@@ -327,6 +350,25 @@ function ApplicationsCard({
         ))}
       </ul>
     </Card>
+  );
+}
+
+/** A rejected application: who rejected it and why, and the message HR sends the candidate. */
+function RejectedBlock({ app, history, canManage, onMessage }: { app: Application; history: CandidateDetail['stageHistory']; canManage: boolean; onMessage: () => void }) {
+  const row = history.find((h) => h.applicationId === app.id && h.note?.startsWith('Rejected'));
+  const reason = row?.note?.replace(/^Rejected:?\s*/, '') ?? '';
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-bad/20 bg-bad-soft/40 px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">Rejected{row?.userName ? ` by ${row.userName}` : ''}{row ? ` on ${dateTime(row.at)}` : ''}</p>
+        <p className="mt-0.5 text-sm text-ink-2">{reason || 'No reason given'}</p>
+      </div>
+      {canManage && (
+        <button className="btn-secondary btn-sm" onClick={onMessage}>
+          Message to the candidate
+        </button>
+      )}
+    </div>
   );
 }
 
