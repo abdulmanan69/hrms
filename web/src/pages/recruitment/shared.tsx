@@ -10,6 +10,11 @@ import { Loader2 } from 'lucide-react';
 import {
   BOARD_STAGES,
   CHANNEL_LABEL,
+  CRITERIA,
+  DECISION_LABEL,
+  DECISION_STATUSES,
+  NEXT_STEPS,
+  NEXT_STEP_LABEL,
   LIVE_STAGES,
   MODE_LABEL,
   STRIP_STAGES,
@@ -17,6 +22,9 @@ import {
   recruitmentApi,
   type Application,
   type Channel,
+  type DecisionStatus,
+  type Evaluation,
+  type NextStep,
   type Direction,
   type HireInput,
   type Interview,
@@ -403,135 +411,204 @@ export function ScheduleInterviewModal({
   );
 }
 
+/** Five buttons, 1 to 5; pressing the chosen one again clears it. */
+function Score({ label: text, value, onChange }: { label: string; value: number | undefined; onChange: (v: number | undefined) => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+      <span className="text-sm">{text}</span>
+      <span className="flex gap-1" role="radiogroup" aria-label={text}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={value === n}
+            onClick={() => onChange(value === n ? undefined : n)}
+            className={`num h-8 w-8 rounded-lg border text-sm transition-colors ${
+              value === n ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-ink-2 hover:bg-raised'
+            }`}
+          >
+            {n}
+          </button>
+        ))}
+      </span>
+    </div>
+  );
+}
+
+const OUTCOME_OF: Record<DecisionStatus, Outcome> = { selected: 'positive', shortlisted: 'positive', under_review: 'neutral', on_hold: 'neutral', rejected: 'negative' };
+
+/**
+ * The interviewer's form: the evaluation (scores, strengths, concerns,
+ * remarks) and the recruitment decision. Selected makes the offer at the
+ * proposed salary; Rejected closes the application; HR is told of both.
+ */
 export function OutcomeModal({ open, onClose, interview, candidateName }: { open: boolean; onClose: () => void; interview: Interview | null; candidateName: string }) {
   const qc = useQueryClient();
-  const [outcome, setOutcome] = useState<Outcome>('positive');
-  const [rating, setRating] = useState<string>('');
-  const [feedback, setFeedback] = useState('');
-  const [followup, setFollowup] = useState('');
-  /** what happens to the candidate after this interview */
-  const [decision, setDecision] = useState<'later' | 'offer' | 'reject'>('later');
-  const offering = decision === 'offer';
-  const rejecting = decision === 'reject';
+  const { user } = useAuth();
+  const [scores, setScores] = useState<Evaluation['scores']>({});
+  const [rating, setRating] = useState<number | undefined>();
+  const [strengths, setStrengths] = useState('');
+  const [concerns, setConcerns] = useState('');
+  const [remarks, setRemarks] = useState('');
+  const [status, setStatus] = useState<DecisionStatus>('under_review');
+  const [decidedOn, setDecidedOn] = useState('');
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
   const [joining, setJoining] = useState('');
+  const [nextStep, setNextStep] = useState<NextStep | ''>('');
   // an offer can be made while the application is still before Offer accepted
   const canOffer = !!interview?.stage && ['application_received', 'interview_scheduled', 'interview_completed', 'offer_made'].includes(interview.stage);
-  // the decision can also be taken later, by opening the outcome again
-  const canDecide = canOffer;
+
   useEffect(() => {
     if (!open || !interview) return;
-    setDecision('later');
-    setReason('');
-    setAmount('');
+    const d = interview.decision;
+    setScores(interview.evaluation?.scores ?? {});
+    setRating(interview.rating ?? undefined);
+    setStrengths(interview.evaluation?.strengths ?? '');
+    setConcerns(interview.evaluation?.concerns ?? '');
+    setRemarks(interview.feedbackNotes ?? '');
+    setStatus(d?.status ?? 'under_review');
+    setDecidedOn(d?.date ?? todayISO());
+    setReason(d?.reason ?? '');
+    setAmount(d?.proposedSalary ? money(d.proposedSalary) : '');
     setJoining('');
-    setOutcome(interview.outcome ?? 'positive');
-    setRating(interview.rating ? String(interview.rating) : '');
-    setFeedback(interview.feedbackNotes ?? '');
-    setFollowup(interview.followupAction ?? '');
+    setNextStep(d?.nextStep ?? '');
   }, [open, interview]);
+
+  const given = CRITERIA.map((c) => scores[c.key]).filter((n): n is number => typeof n === 'number');
+  const average = given.length ? Math.round(given.reduce((a, b) => a + b, 0) / given.length) : undefined;
+  const selected = status === 'selected';
+  const rejected = status === 'rejected';
+
   const m = useMutation({
     mutationFn: () => {
       const n = Number(amount.replace(/[^\d]/g, ''));
-      if (offering && canOffer && !n) throw new Error('Enter the monthly salary to offer');
+      if (selected && !canOffer) throw new Error('This application is already past the offer; the decision cannot be Selected again');
+      if (selected && !n) throw new Error('Enter the proposed salary');
+      if (rejected && !reason.trim()) throw new Error('Write the reason for rejecting');
       return recruitmentApi.updateInterview(interview!.id, {
-        // the decision speaks for the outcome
-        outcome: rejecting ? 'negative' : offering ? 'positive' : outcome,
-        rating: rating ? Number(rating) : null,
-        feedbackNotes: feedback || null,
-        followupAction: followup || null,
-        ...(offering && canOffer ? { offer: { amount: n, joiningDate: joining || null } } : {}),
-        ...(rejecting && canDecide ? { reject: { reason: reason.trim() || null } } : {}),
+        outcome: OUTCOME_OF[status],
+        rating: rating ?? average ?? null,
+        feedbackNotes: remarks.trim() || null,
+        followupAction: nextStep ? NEXT_STEP_LABEL[nextStep] : null,
+        evaluation: { scores, strengths: strengths.trim() || null, concerns: concerns.trim() || null },
+        decision: {
+          status,
+          date: decidedOn || null,
+          reason: reason.trim() || null,
+          proposedSalary: selected ? n : null,
+          joiningDate: selected ? joining || null : null,
+          nextStep: nextStep || null,
+        },
       });
     },
     onSuccess: (r) => {
       invalidateRecruitment(qc);
       toast(
-        r.application.offer && offering
-          ? `Offer of PKR ${money(r.application.offer.amount)} recorded. HR can send it to ${candidateName} now`
-          : rejecting
+        selected && r.application.offer
+          ? `Selected at PKR ${money(r.application.offer.amount)}. HR can send ${candidateName} the offer now`
+          : rejected
             ? `${candidateName} rejected. HR has been told to let them know`
-            : 'Outcome recorded',
+            : 'Evaluation saved',
       );
       onClose();
     },
   });
+
   return (
-    <Modal open={open} onClose={onClose} title={`Interview outcome · ${candidateName}`} footer={<Footer onClose={onClose} busy={m.isPending} submit="Save outcome" form="outcome" />}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      wide
+      title={`Interview evaluation · ${candidateName}`}
+      description={interview?.positionApplied ?? undefined}
+      footer={<Footer onClose={onClose} busy={m.isPending} submit="Save evaluation" form="outcome" />}
+    >
       <form
         id="outcome"
-        className="space-y-4"
+        className="space-y-6"
         onSubmit={(e) => {
           e.preventDefault();
           m.mutate();
         }}
       >
-        <Field label="Outcome" required hint={decision !== 'later' ? `Set to ${rejecting ? 'Negative' : 'Positive'} by the decision below` : undefined}>
-          <Segmented<Outcome>
-            value={outcome}
-            onChange={setOutcome}
-            options={[
-              { value: 'positive', label: 'Positive' },
-              { value: 'neutral', label: 'Neutral' },
-              { value: 'negative', label: 'Negative' },
-            ]}
-          />
-        </Field>
-        <Field label="Rating" hint="1 to 5, optional">
-          <select className="input w-32" value={rating} onChange={(e) => setRating(e.target.value)}>
-            <option value="">No rating</option>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
+        <section>
+          <h3 className="text-sm font-medium">Interview evaluation</h3>
+          <p className="text-xs text-ink-3">Score each from 1 (poor) to 5 (excellent)</p>
+          <div className="mt-2 divide-y divide-line border-y border-line">
+            {CRITERIA.map((c) => (
+              <Score key={c.key} label={c.label} value={scores[c.key]} onChange={(v) => setScores((s) => ({ ...s, [c.key]: v }))} />
             ))}
-          </select>
-        </Field>
-        <Field label="Feedback">
-          <textarea className="input" rows={4} value={feedback} onChange={(e) => setFeedback(e.target.value)} />
-        </Field>
-        <Field label="Follow-up action" hint="e.g. schedule a second round">
-          <input className="input" value={followup} onChange={(e) => setFollowup(e.target.value)} />
-        </Field>
-        {canDecide && (
-          <div className="rounded-lg border border-line px-4 py-3">
-            <p className="mb-2 text-sm font-medium">Decision</p>
-            <Segmented<'later' | 'offer' | 'reject'>
-              value={decision}
-              onChange={setDecision}
-              options={[
-                { value: 'offer', label: 'Selected: make an offer' },
-                { value: 'reject', label: 'Rejected' },
-                { value: 'later', label: 'Decide later' },
-              ]}
-            />
-            {offering && (
+            <div className="bg-bg px-2">
+              <Score label={`Overall rating${rating === undefined && average ? ` (average ${average})` : ''}`} value={rating ?? average} onChange={setRating} />
+            </div>
+          </div>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <Field label="Strengths">
+              <textarea className="input" rows={3} maxLength={2000} value={strengths} onChange={(e) => setStrengths(e.target.value)} />
+            </Field>
+            <Field label="Concerns or skill gaps">
+              <textarea className="input" rows={3} maxLength={2000} value={concerns} onChange={(e) => setConcerns(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Interviewer remarks" className="mt-4">
+            <textarea className="input" rows={3} maxLength={4000} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+          </Field>
+        </section>
+
+        <section className="border-t border-line pt-5">
+          <h3 className="text-sm font-medium">Recruitment decision</h3>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <Field label="Status" required>
+              <select className="input" value={status} onChange={(e) => setStatus(e.target.value as DecisionStatus)}>
+                {DECISION_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {DECISION_LABEL[s]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Decision date">
+              <input type="date" className="input" value={decidedOn} max={todayISO()} onChange={(e) => setDecidedOn(e.target.value)} />
+            </Field>
+            {selected && (
               <>
-                <p className="mt-3 text-xs text-ink-3">Sets the salary and moves the application to Offer made. HR then sends the candidate the offer to sign.</p>
-                <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                  <Field label="Monthly salary, PKR" required>
-                    <input className="input num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d,]/g, ''))} placeholder="45,000" autoFocus />
-                  </Field>
-                  <Field label="Joining date" hint="Optional">
-                    <input type="date" className="input" value={joining} onChange={(e) => setJoining(e.target.value)} />
-                  </Field>
-                </div>
-              </>
-            )}
-            {rejecting && (
-              <>
-                <p className="mt-3 text-xs text-ink-3">Closes the application as rejected. HR is told and sends the candidate the message; the candidate gets no link.</p>
-                <Field label="Reason" hint="For HR only, not sent to the candidate" className="mt-3">
-                  <input className="input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Communication skills not enough for the role" autoFocus />
+                <Field label="Proposed salary, PKR a month" required>
+                  <input className="input num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d,]/g, ''))} placeholder="45,000" />
+                </Field>
+                <Field label="Joining date" hint="Optional">
+                  <input type="date" className="input" value={joining} onChange={(e) => setJoining(e.target.value)} />
                 </Field>
               </>
             )}
+            <Field label={rejected ? 'Reason for rejection' : selected ? 'Reason for selection' : 'Reason'} required={rejected} hint="For HR only, not sent to the candidate" className="sm:col-span-2">
+              <textarea className="input" rows={2} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+            <Field label="Next step">
+              <select className="input" value={nextStep} onChange={(e) => setNextStep(e.target.value as NextStep | '')}>
+                <option value="">None</option>
+                {NEXT_STEPS.map((s) => (
+                  <option key={s} value={s}>
+                    {NEXT_STEP_LABEL[s]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Decision made by">
+              <input className="input" value={interview?.decision?.byName ?? user?.name ?? ''} readOnly disabled />
+            </Field>
           </div>
-        )}
-        {decision === 'later' && interview?.stage === 'interview_scheduled' && !interview.outcome && (
-          <p className="text-xs text-ink-3">Saving moves the application to Interview completed.</p>
-        )}
+          <p className="mt-3 text-xs text-ink-3">
+            {selected
+              ? 'Saving moves the application to Offer made at this salary. HR then sends the candidate the offer link to sign.'
+              : rejected
+                ? 'Saving closes the application as rejected. HR is told and sends the candidate the message; the candidate gets no link.'
+                : interview?.stage === 'interview_scheduled' && !interview.outcome
+                  ? 'Saving moves the application to Interview completed. You can come back and decide later.'
+                  : 'You can come back and change the decision later.'}
+          </p>
+        </section>
         <FormError message={m.error?.message} />
       </form>
     </Modal>

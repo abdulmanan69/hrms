@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { MODE_LABEL, recruitmentApi, type Interview, type Mode } from '../../api/recruitment';
+import { DECISION_LABEL, MODE_LABEL, recruitmentApi, type Interview, type Mode } from '../../api/recruitment';
+import { applyApi } from '../../api/apply';
 import { useAuth } from '../../lib/auth';
 import { dateTime, label, todayISO } from '../../lib/format';
 import { EmptyState, ErrorState, Loading, Modal, PageHeader, Pagination, SearchInput, StatusTag, Tabs, useDebounced } from '../../components/ui';
@@ -55,8 +56,10 @@ export function Interviews() {
         title="Interviews"
         subtitle={
           pendingCount.data && pendingCount.data.meta.total > 0
-            ? `${pendingCount.data.meta.total} past interview${pendingCount.data.meta.total === 1 ? '' : 's'} without an outcome`
-            : 'Schedule interviews from a candidate profile'
+            ? `${pendingCount.data.meta.total} past interview${pendingCount.data.meta.total === 1 ? '' : 's'} without an evaluation`
+            : canManage
+              ? 'Schedule interviews from a candidate profile'
+              : 'Your interviews. Open the CV, then press Evaluate to score the candidate and record the decision'
         }
       />
 
@@ -148,7 +151,7 @@ export function Interviews() {
                     <th className="th">Position</th>
                     <th className="th">Mode</th>
                     <th className="th">Interviewers</th>
-                    <th className="th">Outcome</th>
+                    <th className="th">Decision</th>
                     <th className="th text-right">Rating</th>
                     <th className="th" />
                   </tr>
@@ -161,7 +164,14 @@ export function Interviews() {
                         <Link to={`/recruitment/candidates/${i.candidateId}`} className="font-medium hover:underline">
                           {i.candidateName}
                         </Link>
-                        {i.stage && <p className="text-xs text-ink-3">{label(i.stage)}</p>}
+                        {i.stage && <p className="text-xs text-ink-3">{i.status === 'rejected' ? 'Rejected' : label(i.stage)}</p>}
+                        {i.cvId && i.candidateId ? (
+                          <a className="text-xs text-brand hover:underline" href={applyApi.documentUrl(i.candidateId, i.cvId)} target="_blank" rel="noreferrer">
+                            Open CV
+                          </a>
+                        ) : (
+                          <span className="text-xs text-ink-3">No CV on file</span>
+                        )}
                       </td>
                       <td className="td text-ink-2">{i.positionApplied}</td>
                       <td className="td text-ink-2">{MODE_LABEL[i.mode]}</td>
@@ -170,7 +180,9 @@ export function Interviews() {
                           {i.interviewers.map((x) => x.name).join(', ')}
                         </span>
                       </td>
-                      <td className="td">{i.outcome ? <StatusTag value={i.outcome} /> : <span className="text-ink-3">Pending</span>}</td>
+                      <td className="td">
+                        {i.decision ? DECISION_LABEL[i.decision.status] : i.outcome ? <StatusTag value={i.outcome} /> : <span className="text-ink-3">Pending</span>}
+                      </td>
                       <td className="td num text-right">{i.rating ? `${i.rating}/5` : '—'}</td>
                       <td className="td text-right">
                         {canManage && !i.outcome && new Date(i.scheduledAt).getTime() > Date.now() && (
@@ -180,7 +192,7 @@ export function Interviews() {
                         )}
                         {(canManage || i.interviewerIds.includes(user?.userId ?? 0)) && (
                           <button className="btn-ghost btn-sm" onClick={() => setRecording(i)}>
-                            {i.outcome ? 'Edit outcome' : 'Record outcome'}
+                            {i.outcome ? 'Edit evaluation' : 'Evaluate'}
                           </button>
                         )}
                       </td>

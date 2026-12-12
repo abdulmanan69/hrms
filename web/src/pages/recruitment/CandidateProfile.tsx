@@ -4,7 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRightLeft, CalendarPlus, FileText, Mail, MessageCircle, Pencil, Phone, Plus, Trash2, Upload, UserCheck, X } from 'lucide-react';
 import {
   CHANNEL_LABEL,
+  CRITERIA,
+  DECISION_LABEL,
   MODE_LABEL,
+  NEXT_STEP_LABEL,
   isClosed,
   recruitmentApi,
   type Application,
@@ -33,6 +36,7 @@ import {
   PageHeader,
   SipId,
   StatusTag,
+  Tag,
   toast,
 } from '../../components/ui';
 import { CandidateFormModal } from './CandidateForm';
@@ -567,8 +571,36 @@ function InterviewsCard({
                     <span className="block max-w-[200px] truncate">{i.interviewers.map((x) => x.name).join(', ')}</span>
                   </td>
                   <td className="td">
-                    {i.outcome ? <StatusTag value={i.outcome} /> : <span className="text-ink-3">Pending</span>}
-                    {i.feedbackNotes && <p className="mt-1 max-w-[260px] whitespace-normal text-xs text-ink-3">{i.feedbackNotes}</p>}
+                    {i.decision ? (
+                      <Tag tone={i.decision.status === 'selected' ? 'good' : i.decision.status === 'rejected' ? 'bad' : i.decision.status === 'shortlisted' ? 'brand' : 'neutral'}>
+                        {DECISION_LABEL[i.decision.status]}
+                      </Tag>
+                    ) : i.outcome ? (
+                      <StatusTag value={i.outcome} />
+                    ) : (
+                      <span className="text-ink-3">Pending</span>
+                    )}
+                    <div className="mt-1 max-w-[320px] space-y-1 whitespace-normal text-xs text-ink-3">
+                      {i.decision && (
+                        <p>
+                          {i.decision.byName ? `By ${i.decision.byName}, ` : ''}
+                          {date(i.decision.date)}
+                          {i.decision.proposedSalary ? ` · Proposed PKR ${i.decision.proposedSalary.toLocaleString('en-PK')}` : ''}
+                          {i.decision.nextStep ? ` · Next: ${NEXT_STEP_LABEL[i.decision.nextStep]}` : ''}
+                        </p>
+                      )}
+                      {i.decision?.reason && <p className="text-ink-2">{i.decision.reason}</p>}
+                      {i.evaluation && Object.keys(i.evaluation.scores).length > 0 && (
+                        <p>
+                          {CRITERIA.filter((c) => i.evaluation!.scores[c.key])
+                            .map((c) => `${c.label.replace(/ skills| ability/, '')} ${i.evaluation!.scores[c.key]}/5`)
+                            .join(' · ')}
+                        </p>
+                      )}
+                      {i.evaluation?.strengths && <p>Strengths: {i.evaluation.strengths}</p>}
+                      {i.evaluation?.concerns && <p>Concerns: {i.evaluation.concerns}</p>}
+                      {i.feedbackNotes && <p>Remarks: {i.feedbackNotes}</p>}
+                    </div>
                   </td>
                   <td className="td num text-right">{i.rating ? `${i.rating}/5` : '—'}</td>
                   <td className="td text-right">
@@ -579,7 +611,7 @@ function InterviewsCard({
                     )}
                     {(canManage || i.interviewerIds.includes(userId)) && (
                       <button className="btn-ghost btn-sm" onClick={() => onOutcome(i)}>
-                        {i.outcome ? 'Edit outcome' : 'Record outcome'}
+                        {i.outcome ? 'Edit evaluation' : 'Evaluate'}
                       </button>
                     )}
                   </td>

@@ -237,6 +237,65 @@ export interface Interview {
   rating: number | null;
   feedbackNotes: string | null;
   followupAction: string | null;
+  evaluation?: Evaluation | null;
+  decision?: Decision | null;
+  /** status of the application, on the interviews list */
+  status?: Status;
+  candidatePhone?: string | null;
+  /** the candidate's newest CV, on the interviews list */
+  cvId?: number | null;
+}
+
+/** What an interviewer scores, each 1 to 5. */
+export const CRITERIA = [
+  { key: 'experience', label: 'Relevant experience' },
+  { key: 'communication', label: 'Communication skills' },
+  { key: 'jobSkills', label: 'Job-related skills' },
+  { key: 'customerService', label: 'Customer service ability' },
+  { key: 'computer', label: 'Computer / MS Office skills' },
+] as const;
+export type Criterion = (typeof CRITERIA)[number]['key'];
+
+export interface Evaluation {
+  scores: Partial<Record<Criterion, number>>;
+  strengths: string | null;
+  concerns: string | null;
+}
+
+export const DECISION_STATUSES = ['under_review', 'shortlisted', 'selected', 'rejected', 'on_hold'] as const;
+export type DecisionStatus = (typeof DECISION_STATUSES)[number];
+export const DECISION_LABEL: Record<DecisionStatus, string> = {
+  under_review: 'Under review',
+  shortlisted: 'Shortlisted',
+  selected: 'Selected',
+  rejected: 'Rejected',
+  on_hold: 'On hold',
+};
+export const NEXT_STEPS = ['reference_check', 'second_interview', 'offer_sent', 'onboarding'] as const;
+export type NextStep = (typeof NEXT_STEPS)[number];
+export const NEXT_STEP_LABEL: Record<NextStep, string> = {
+  reference_check: 'Reference check',
+  second_interview: 'Second interview',
+  offer_sent: 'Offer sent',
+  onboarding: 'Onboarding',
+};
+
+export interface Decision {
+  status: DecisionStatus;
+  date: string;
+  reason: string | null;
+  proposedSalary: number | null;
+  nextStep: NextStep | null;
+  byName: string | null;
+}
+
+export interface DecisionInput {
+  status: DecisionStatus;
+  date?: string | null;
+  reason?: string | null;
+  proposedSalary?: number | null;
+  joiningDate?: string | null;
+  nextStep?: NextStep | null;
 }
 
 export interface Communication {
@@ -343,7 +402,7 @@ export const recruitmentApi = {
     api<{ interview: Interview }>(`${R}/interviews`, { method: 'POST', body }),
   updateInterview: (
     id: number,
-    body: Partial<{ scheduledAt: string; mode: Mode; interviewerIds: number[]; outcome: Outcome | null; rating: number | null; feedbackNotes: string | null; followupAction: string | null; offer: OfferInput }>,
+    body: Partial<{ scheduledAt: string; mode: Mode; interviewerIds: number[]; outcome: Outcome | null; rating: number | null; feedbackNotes: string | null; followupAction: string | null; offer: OfferInput; evaluation: Evaluation; decision: DecisionInput }>,
   ) => api<{ interview: Interview; application: Application }>(`${R}/interviews/${id}`, { method: 'PATCH', body }),
 
   logContact: (

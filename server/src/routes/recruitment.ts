@@ -12,6 +12,9 @@ import {
   APPLICATION_STATUSES,
   COMM_CHANNELS,
   COMM_DIRECTIONS,
+  DECISION_NEXT_STEPS,
+  DECISION_STATUSES,
+  EVALUATION_CRITERIA,
   EMPLOYMENT_STATUSES,
   INTERVIEW_MODES,
   INTERVIEW_OUTCOMES,
@@ -972,6 +975,12 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         rating: interviews.rating,
         feedbackNotes: interviews.feedbackNotes,
         followupAction: interviews.followupAction,
+        evaluation: interviews.evaluation,
+        decision: interviews.decision,
+        status: applications.status,
+        candidatePhone: candidates.phone,
+        // the newest CV on the candidate, for a one-click open from the list
+        cvId: sql<number | null>`(select max(d.id) from candidate_documents d where d.candidate_id = ${candidates.id} and d.type = 'resume' and d.deleted_at is null)`,
       })
       .from(interviews)
       .innerJoin(applications, eq(interviews.applicationId, applications.id))
@@ -1065,8 +1074,35 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         offer: z.object(offerFields).optional(),
         /** with the outcome: the candidate is not selected; closes the application and tells HR */
         reject: z.object({ reason: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(1000).nullable().optional()) }).optional(),
+        /** the interviewer's scores, each 1 to 5, with strengths and concerns */
+        evaluation: z
+          .object({
+            scores: z.object(Object.fromEntries(EVALUATION_CRITERIA.map((k) => [k, z.number().int().min(1).max(5).optional()]))),
+            strengths: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(2000).nullable().optional()),
+            concerns: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(2000).nullable().optional()),
+          })
+          .optional(),
+        /**
+         * The recruitment decision. 'selected' makes the offer at the proposed
+         * salary; 'rejected' closes the application; the others are only recorded.
+         */
+        decision: z
+          .object({
+            status: z.enum(DECISION_STATUSES),
+            date: optDate,
+            reason: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(1000).nullable().optional()),
+            proposedSalary: offerFields.amount.nullable().optional(),
+            joiningDate: optDate,
+            nextStep: z.enum(DECISION_NEXT_STEPS).nullable().optional(),
+          })
+          .optional(),
       })
       .parse(req.body);
+    if (body.decision?.status === 'selected') {
+      if (!body.decision.proposedSalary) throw new ValidationError('Enter the proposed salary for a selected candidate');
+      body.offer = { amount: body.decision.proposedSalary, joiningDate: body.decision.joiningDate ?? null };
+    }
+    if (body.decision?.status === 'rejected') body.reject = { reason: body.decision.reason ?? null };
     if (body.offer && body.reject) throw new ValidationError('Choose one: make an offer or reject');
     if (body.interviewerIds) await assertActiveUsers(db, body.interviewerIds);
     return db.transaction(async (tx) => {
@@ -1077,10 +1113,26 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         if (body.scheduledAt || body.mode || body.interviewerIds) throw new ForbiddenError('Only a recruiter can reschedule an interview or change its panel');
       }
       const { app: current, cand } = await loadApplication(tx, before.applicationId, true);
-      const { offer: offerInput, reject: rejectInput, ...patch } = body;
+      const { offer: offerInput, reject: rejectInput, evaluation, decision: decided, ...patch } = body;
+      const decision = decided
+        ? {
+            status: decided.status,
+            date: decided.date ?? todayISO(),
+            reason: decided.reason ?? null,
+            proposedSalary: decided.status === 'selected' ? (decided.proposedSalary ?? null) : null,
+            nextStep: decided.nextStep ?? null,
+            by: req.auth.userId,
+            byName: req.auth.name ?? null,
+          }
+        : undefined;
       const [after] = await tx
         .update(interviews)
-        .set({ ...patch, interviewerIds: body.interviewerIds ? [...new Set(body.interviewerIds)] : undefined })
+        .set({
+          ...patch,
+          interviewerIds: body.interviewerIds ? [...new Set(body.interviewerIds)] : undefined,
+          evaluation: evaluation ? { scores: evaluation.scores, strengths: evaluation.strengths ?? null, concerns: evaluation.concerns ?? null } : undefined,
+          decision,
+        })
         .where(eq(interviews.id, id))
         .returning();
       const recording = body.outcome != null && before.outcome == null;
@@ -1098,8 +1150,10 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       if (after.outcome && current.currentStage === 'interview_scheduled' && current.status !== 'rejected') {
         application = await applyStage(tx, req, current, cand, 'interview_completed', `Outcome: ${after.outcome}`);
       }
-      if (offerInput) application = await makeOffer(tx, req, application, cand, offerInput);
-      if (rejectInput) {
+      // saving the evaluation again with the same figures must not touch an offer already out
+      const sameOffer = !!application.offer && application.offer.amount === offerInput?.amount && (application.offer.joiningDate ?? null) === (offerInput?.joiningDate ?? null);
+      if (offerInput && !sameOffer) application = await makeOffer(tx, req, application, cand, offerInput);
+      if (rejectInput && application.status !== 'rejected') {
         application = await rejectApplication(tx, req, application, cand, rejectInput.reason ?? null);
         // HR sends the candidate the news; the interviewer only decides
         const who = await userIdsWithPermission(tx, 'recruitment.manage');

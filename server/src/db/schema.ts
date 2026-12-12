@@ -82,6 +82,29 @@ export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
 export const INTERVIEW_MODES = ['phone', 'online', 'in_person'] as const;
 export const INTERVIEW_OUTCOMES = ['positive', 'neutral', 'negative'] as const;
+
+/** What an interviewer scores, each 1 to 5. */
+export const EVALUATION_CRITERIA = ['experience', 'communication', 'jobSkills', 'customerService', 'computer'] as const;
+export type EvaluationCriterion = (typeof EVALUATION_CRITERIA)[number];
+export interface InterviewEvaluation {
+  scores: Partial<Record<EvaluationCriterion, number>>;
+  strengths: string | null;
+  concerns: string | null;
+}
+
+export const DECISION_STATUSES = ['under_review', 'shortlisted', 'selected', 'rejected', 'on_hold'] as const;
+export const DECISION_NEXT_STEPS = ['reference_check', 'second_interview', 'offer_sent', 'onboarding'] as const;
+export interface InterviewDecision {
+  status: (typeof DECISION_STATUSES)[number];
+  /** 'YYYY-MM-DD' */
+  date: string;
+  reason: string | null;
+  /** monthly gross, PKR, when selected */
+  proposedSalary: number | null;
+  nextStep: (typeof DECISION_NEXT_STEPS)[number] | null;
+  by: number | null;
+  byName: string | null;
+}
 export const COMM_CHANNELS = ['email', 'whatsapp', 'call'] as const;
 export const COMM_DIRECTIONS = ['inbound', 'outbound'] as const;
 
@@ -502,6 +525,10 @@ export const interviews = pgTable(
     rating: integer('rating'),
     feedbackNotes: text('feedback_notes'),
     followupAction: text('followup_action'),
+    /** the interviewer's scores and notes (rating is the overall score, feedback_notes the remarks) */
+    evaluation: jsonb('evaluation').$type<InterviewEvaluation>(),
+    /** what was decided about the candidate after this interview, and by whom */
+    decision: jsonb('decision').$type<InterviewDecision>(),
     createdBy: integer('created_by').references((): AnyPgColumn => users.id),
     createdAt: createdAt(),
   },
