@@ -9,6 +9,8 @@ import { amountInWords } from './payslipPdf.js';
 
 export interface OfferLetterData {
   company: string;
+  /** PNG of the company logo, drawn above the company name */
+  logo?: Buffer | null;
   candidateName: string;
   position: string;
   /** monthly gross, PKR */
@@ -57,6 +59,19 @@ export function renderOfferLetter(d: OfferLetterData): Promise<Buffer> {
       doc.moveDown(0.8);
     };
 
+    if (d.logo) {
+      try {
+        // a PNG states its size in its header; the drawn height decides where the text starts
+        const w = d.logo.readUInt32BE(16);
+        const h = d.logo.readUInt32BE(20);
+        const scale = Math.min(180 / w, 56 / h, 1);
+        const top = doc.y;
+        doc.image(d.logo, L, top, { width: w * scale });
+        doc.y = top + h * scale + 12;
+      } catch {
+        // a logo that cannot be drawn must not stop the candidate from signing
+      }
+    }
     doc.font('Helvetica-Bold').fontSize(16).fillColor(INK).text(plain(d.company), L, doc.y, { width: W });
     doc.font('Helvetica').fontSize(10).fillColor(INK3).text(`Offer of employment  |  ${day(d.offeredOn)}  |  Ref ${d.reference}`, { width: W });
     rule();

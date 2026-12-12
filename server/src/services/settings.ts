@@ -97,6 +97,8 @@ export const DEFAULT_SETTINGS = {
   // the company's own wording for the ready-made candidate messages; an empty
   // one means the built-in wording (web: pages/recruitment/messages.tsx)
   messages: { interview: '', offer: '', rejection: '', hire: '' } as MessageTemplates,
+  // the company logo as a base64 PNG, empty when there is none (services/logo.ts)
+  logo: { png: '' } as { png: string },
 };
 
 export type MessageTemplates = { interview: string; offer: string; rejection: string; hire: string };

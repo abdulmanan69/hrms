@@ -201,6 +201,7 @@ export interface OfferInput {
 /** What the candidate sees on the offer link. */
 export interface PublicOffer {
   company: string;
+  logo?: string | null;
   name: string;
   position: string;
   amount: number;

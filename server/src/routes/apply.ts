@@ -50,6 +50,7 @@ import {
   readSubmission,
   type ApplySubmission,
 } from '../services/applyForm.js';
+import { logoDataUrl, normalizeLogo } from '../services/logo.js';
 import { cnicKey, elsewhereLine, phoneKey, recordsElsewhere, recordsHere } from '../services/elsewhere.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
 import { CLOSED_STATUSES, candidateCode, optDate } from '../services/recruitment.js';
@@ -269,12 +270,13 @@ export async function publicApplyRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/apply/:token', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const { link, company } = await openLink(tokenParam.parse(req.params).token);
-    const { form, cities } = await runInCompany(link.companyId, async (tx) => ({
+    const { form, cities, logo } = await runInCompany(link.companyId, async (tx) => ({
+      logo: await logoDataUrl(tx),
       form: normalizeApplyForm(await getSetting(tx, 'applyForm')),
       cities: (await getSetting(tx, 'lists')).cities,
     }));
     // cities only feed suggestions as the applicant types
-    return { ...publicForm(form, link, company, config.UPLOAD_MAX_MB), cities: Array.isArray(cities) ? cities : [] };
+    return { ...publicForm(form, link, company, config.UPLOAD_MAX_MB, logo), cities: Array.isArray(cities) ? cities : [] };
   });
 
   app.post(
@@ -406,6 +408,31 @@ async function linkRows(id?: number) {
 export async function applyAdminRoutes(app: FastifyInstance): Promise<void> {
   const view = { preHandler: requirePermission('recruitment.view') };
   const manage = { preHandler: requirePermission('recruitment.manage') };
+
+  /* ---------------- The company logo ---------------- */
+
+  app.get('/apply/logo', view, async () => ({ logo: await logoDataUrl(db) }));
+
+  app.post('/apply/logo', manage, async (req) => {
+    const file = await req.file();
+    if (!file) throw new ValidationError('Attach an image');
+    let input: Buffer;
+    try {
+      input = await file.toBuffer();
+    } catch {
+      throw new ValidationError('The logo is larger than 2 MB. Use a smaller image');
+    }
+    const png = await normalizeLogo(input, file.mimetype);
+    await setSetting(db, 'logo', { png: png.toString('base64') }, req.auth.userId);
+    await writeAudit(db, req, { action: 'update', entity: 'settings', entityId: 'logo', summary: 'changed the company logo' });
+    return { logo: await logoDataUrl(db) };
+  });
+
+  app.delete('/apply/logo', manage, async (req) => {
+    await setSetting(db, 'logo', { png: '' }, req.auth.userId);
+    await writeAudit(db, req, { action: 'update', entity: 'settings', entityId: 'logo', summary: 'removed the company logo' });
+    return { logo: null };
+  });
 
   /* ---------------- The form ---------------- */
 

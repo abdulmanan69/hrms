@@ -3,10 +3,10 @@
  * and what they fill in arrives here and in the pipeline. Three parts:
  * the links, what came in through them, and the form applicants see.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Copy, ExternalLink, FileText, Lock, LockOpen, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, ExternalLink, FileText, ImageUp, Lock, LockOpen, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   APPLY_FIELDS,
   FIELD_LABEL,
@@ -474,6 +474,63 @@ const MODES: Array<{ value: FieldMode; label: string }> = [
 ];
 const sameForm = (a: ApplyFormSettings, b: ApplyFormSettings) => JSON.stringify(a) === JSON.stringify(b);
 
+/** The company logo: shown on the application page, the offer page and the signed offer letter. */
+function LogoCard({ canManage }: { canManage: boolean }) {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const pick = useRef<HTMLInputElement>(null);
+  const key = ['recruitment', 'apply', 'logo'];
+  const q = useQuery({ queryKey: key, queryFn: applyApi.logo });
+  const done = (text: string) => (r: { logo: string | null }) => {
+    qc.setQueryData(key, r);
+    toast(text);
+  };
+  const fail = (e: unknown) => toast(e instanceof Error ? e.message : 'Could not save the logo', 'bad');
+  const save = useMutation({ mutationFn: applyApi.saveLogo, onSuccess: done('Logo saved. Links and new offer letters show it now'), onError: fail });
+  const remove = useMutation({ mutationFn: applyApi.removeLogo, onSuccess: done('Logo removed'), onError: fail });
+  const logo = q.data?.logo ?? null;
+  const busy = save.isPending || remove.isPending;
+
+  return (
+    <Card>
+      <CardHead title="Company logo" meta={`Shown for ${user?.companyName ?? 'this company'} on the application page, the offer page and the signed offer letter`} />
+      <div className="flex flex-wrap items-center gap-4 px-5 pb-5">
+        <div className="grid h-20 w-44 shrink-0 place-items-center rounded-lg border border-dashed border-line bg-raised p-2">
+          {logo ? <img src={logo} alt="Company logo" className="max-h-full max-w-full object-contain" /> : <span className="text-xs text-ink-3">{q.isLoading ? 'Loading' : 'No logo yet'}</span>}
+        </div>
+        {canManage && (
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => pick.current?.click()}>
+                <ImageUp {...ICON} size={14} />
+                {save.isPending ? 'Saving' : logo ? 'Change logo' : 'Upload logo'}
+              </button>
+              {logo && (
+                <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => remove.mutate()}>
+                  <Trash2 {...ICON} size={14} />
+                  Remove
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-xs text-ink-3">PNG, JPG or WebP, up to 2 MB. A wide logo on a white or clear background looks best.</p>
+            <input
+              ref={pick}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) save.mutate(file);
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function FormBuilder({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['recruitment', 'apply', 'form'], queryFn: applyApi.form });
@@ -516,6 +573,7 @@ function FormBuilder({ canManage }: { canManage: boolean }) {
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,440px)]">
       <fieldset className="space-y-4" disabled={!canManage || save.isPending}>
+        <LogoCard canManage={canManage} />
         <Card>
           <CardHead title="Words on the page" meta="What the applicant reads before, and after, filling in the form" />
           <div className="space-y-4 px-5 pb-5">

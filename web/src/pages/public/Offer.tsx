@@ -93,7 +93,7 @@ export function Offer() {
   };
 
   return (
-    <Shell company={o.company}>
+    <Shell company={o.company} logo={o.logo}>
       {accepted && (
         <div className="card mb-4 px-6 py-8 text-center">
           <CheckCircle2 size={36} strokeWidth={1.5} className="mx-auto text-good" />
@@ -173,13 +173,17 @@ function Line({ label, value, strong, note }: { label: string; value: string; st
   );
 }
 
-function Shell({ company, children }: { company?: string; children: ReactNode }) {
+function Shell({ company, logo, children }: { company?: string; logo?: string | null; children: ReactNode }) {
   return (
     <div className="min-h-screen bg-bg px-4 py-8 sm:py-12">
       <div className="mx-auto w-full max-w-xl">
         {company && (
-          <div className="mb-6 flex items-center gap-2">
-            <span className="grid h-7 w-7 place-items-center rounded-md bg-ink text-xs font-semibold text-white">{company.charAt(0).toUpperCase()}</span>
+          <div className="mb-6 flex items-center gap-3">
+            {logo ? (
+              <img src={logo} alt={`${company} logo`} className="h-10 w-auto max-w-[160px] object-contain" />
+            ) : (
+              <span className="grid h-7 w-7 place-items-center rounded-md bg-ink text-xs font-semibold text-white">{company.charAt(0).toUpperCase()}</span>
+            )}
             <span className="text-[15px] font-semibold">{company}</span>
           </div>
         )}

@@ -130,7 +130,7 @@ export function Apply() {
 
   if (thanks) {
     return (
-      <Shell company={form.company}>
+      <Shell company={form.company} logo={form.logo}>
         <div className="card px-6 py-12 text-center">
           <CheckCircle2 size={36} strokeWidth={1.5} className="mx-auto text-good" />
           <h1 className="mt-4 text-xl font-medium">Application sent</h1>
@@ -165,7 +165,7 @@ export function Apply() {
   };
 
   return (
-    <Shell company={form.company}>
+    <Shell company={form.company} logo={form.logo}>
       <form
         ref={formRef}
         noValidate
@@ -209,13 +209,17 @@ export function Apply() {
   );
 }
 
-function Shell({ company, children }: { company?: string; children: ReactNode }) {
+function Shell({ company, logo, children }: { company?: string; logo?: string | null; children: ReactNode }) {
   return (
     <div className="min-h-screen bg-bg px-4 py-8 sm:py-12">
       <div className="mx-auto w-full max-w-xl">
         {company && (
-          <div className="mb-6 flex items-center gap-2">
-            <span className="grid h-7 w-7 place-items-center rounded-md bg-ink text-xs font-semibold text-white">{company.charAt(0).toUpperCase()}</span>
+          <div className="mb-6 flex items-center gap-3">
+            {logo ? (
+              <img src={logo} alt={`${company} logo`} className="h-10 w-auto max-w-[160px] object-contain" />
+            ) : (
+              <span className="grid h-7 w-7 place-items-center rounded-md bg-ink text-xs font-semibold text-white">{company.charAt(0).toUpperCase()}</span>
+            )}
             <span className="text-[15px] font-semibold">{company}</span>
           </div>
         )}

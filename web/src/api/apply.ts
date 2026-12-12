@@ -49,6 +49,8 @@ export interface ApplyFormSettings {
 /** What the public page draws. */
 export interface PublicApplyForm {
   company: string;
+  /** the company logo as a data URL, when it has one */
+  logo?: string | null;
   title: string;
   intro: string;
   /** set when the link is for one job */
@@ -142,6 +144,9 @@ const R = '/recruitment';
 type FormView = { form: ApplyFormSettings; defaults: ApplyFormSettings };
 
 export const applyApi = {
+  logo: () => api<{ logo: string | null }>(`${R}/apply/logo`),
+  saveLogo: (file: File) => upload<{ logo: string | null }>(`${R}/apply/logo`, file),
+  removeLogo: () => api<{ logo: null }>(`${R}/apply/logo`, { method: 'DELETE' }),
   form: () => api<FormView>(`${R}/apply/form`),
   saveForm: (form: ApplyFormSettings) => api<FormView>(`${R}/apply/form`, { method: 'PUT', body: form }),
   links: () => api<{ data: ApplyLink[] }>(`${R}/apply/links`).then((r) => r.data),

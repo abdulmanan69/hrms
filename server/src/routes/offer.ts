@@ -24,6 +24,7 @@ import { can, requirePermission } from '../auth/plugin.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { storeBuffer, uploadProblem } from '../lib/uploads.js';
+import { logoDataUrl, logoPng } from '../services/logo.js';
 import { renderOfferLetter } from '../services/offerLetterPdf.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
 import { CLOSED_STATUSES, applyStage, candidateCode, optDate, stageLabel } from '../services/recruitment.js';
@@ -185,6 +186,7 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
     const offer = a.offer!;
     return {
       company,
+      logo: await runInCompany(a.companyId, (tx) => logoDataUrl(tx)),
       name: fullName(cand),
       position: a.positionApplied,
       amount: offer.amount,
@@ -225,6 +227,7 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
         try {
           pdf = await renderOfferLetter({
             company: found.company,
+            logo: await logoPng(tx),
             candidateName: fullName(found.cand),
             position: current.positionApplied,
             amount: offer.amount,

@@ -256,9 +256,10 @@ export function readSubmission(form: ApplyFormSettings, raw: unknown, opts: { fi
 }
 
 /** What the public page needs to draw the form; nothing else about the company. */
-export function publicForm(form: ApplyFormSettings, link: { positionApplied: string | null }, company: string, maxUploadMb: number) {
+export function publicForm(form: ApplyFormSettings, link: { positionApplied: string | null }, company: string, maxUploadMb: number, logo: string | null = null) {
   return {
     company,
+    logo,
     title: form.title,
     intro: form.intro,
     position: link.positionApplied,
