@@ -136,7 +136,7 @@ function CompanySwitcher() {
 
   const name = company?.name ?? 'HRMS';
   const mark = (
-    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-ink text-xs font-semibold text-white">{name.charAt(0)}</span>
+    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-white/15 text-xs font-semibold text-white">{name.charAt(0)}</span>
   );
   const away = !!user && user.companyId !== user.homeCompanyId;
 
@@ -144,8 +144,8 @@ function CompanySwitcher() {
     return (
       <div className="flex min-w-0 items-center gap-2 px-2">
         {mark}
-        <span className="truncate text-[15px] font-semibold">{name}</span>
-        <span className="text-[15px] text-ink-3">HRMS</span>
+        <span className="truncate text-[15px] font-semibold text-white">{name}</span>
+        <span className="text-[15px] text-white/50">HRMS</span>
       </div>
     );
   }
@@ -154,17 +154,17 @@ function CompanySwitcher() {
     <div className="relative min-w-0 flex-1" ref={ref}>
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-raised"
+        className="flex h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-white/10"
         aria-haspopup="listbox"
         aria-expanded={open}
         title="Switch company"
       >
         {mark}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold leading-tight">{name}</span>
-          <span className="block truncate text-xs leading-tight text-ink-3">{away ? 'Working as super admin' : 'HRMS'}</span>
+          <span className="block truncate text-sm font-semibold leading-tight text-white">{name}</span>
+          <span className="block truncate text-xs leading-tight text-white/55">{away ? 'Working as super admin' : 'HRMS'}</span>
         </span>
-        <ChevronsUpDown size={14} strokeWidth={1.5} className="shrink-0 text-ink-3" />
+        <ChevronsUpDown size={14} strokeWidth={1.5} className="shrink-0 text-white/50" />
       </button>
       {open && (
         <div className="pop absolute left-0 right-0 top-11 z-50 rounded-xl border border-line bg-surface py-1 shadow-float" role="listbox">
@@ -231,21 +231,21 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
     <>
       {open && <div className="fixed inset-0 z-30 bg-ink/20 lg:hidden" onClick={onClose} />}
       <aside
-        className={`print:hidden fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-line bg-surface transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        className={`print:hidden fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col bg-side transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="flex h-14 items-center gap-1 px-3">
           <CompanySwitcher />
-          <button className="icon-btn ml-auto shrink-0 lg:hidden" onClick={onClose} aria-label="Close menu">
+          <button className="icon-btn ml-auto shrink-0 text-white/70 hover:bg-white/10 hover:text-white lg:hidden" onClick={onClose} aria-label="Close menu">
             <X {...ICON} />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 pb-4">
+        <nav className="flex-1 overflow-y-auto px-3 pb-4 [scrollbar-color:rgba(255,255,255,0.2)_transparent] [scrollbar-width:thin]">
           {groups.map((section, i) => (
             <div key={section.group || i} className={section.group ? 'mt-6' : 'mt-2'}>
-              {section.group && <p className="mb-2 px-2 text-xs text-ink-3">{section.group}</p>}
+              {section.group && <p className="mb-2 px-2 text-xs font-medium text-white/45">{section.group}</p>}
               <ul className="space-y-0.5">
                 {section.items.map((item) => {
                   const n = item.count ? counts.data?.[item.count] : undefined;
@@ -258,16 +258,16 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
                         className={({ isActive }) =>
                           `flex h-8 items-center gap-2.5 rounded-lg px-2 text-sm transition-colors duration-150 ${
                             isActive
-                              ? 'bg-raised font-medium text-ink shadow-[inset_0_0_0_1px_rgba(23,23,23,0.06)]'
-                              : 'text-ink-2 hover:bg-raised/60 hover:text-ink'
+                              ? 'bg-white/[0.12] font-medium text-white'
+                              : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
                           }`
                         }
                       >
                         {({ isActive }) => (
                           <>
-                            <span className={`grid w-4 place-items-center ${isActive ? 'text-brand' : 'text-ink-3'}`}>{item.icon}</span>
+                            <span className={`grid w-4 place-items-center ${isActive ? 'text-white' : 'text-white/50'}`}>{item.icon}</span>
                             <span className="flex-1 truncate">{item.label}</span>
-                            {!!n && <span className="num text-xs text-ink-3">{n}</span>}
+                            {!!n && <span className="num rounded bg-white/10 px-1.5 text-xs text-white/80">{n}</span>}
                           </>
                         )}
                       </NavLink>
@@ -467,7 +467,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
   }, []);
 
   return (
-    <header className="print:hidden sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-bg/90 px-4 backdrop-blur sm:px-6 lg:px-8">
+    <header className="print:hidden sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface px-4 sm:px-6 lg:px-8">
       <button className="icon-btn lg:hidden" onClick={onMenu} aria-label="Open menu">
         <Menu {...ICON} />
       </button>

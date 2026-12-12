@@ -4,14 +4,16 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Graphite neutral ramp: surfaces stay grey, content carries the color.
-        bg: '#FAFAFA',
+        // Cool slate ramp: a grey page, white cards on it, a dark navy sidebar.
+        // The page is tinted so the cards read as sheets instead of white on white.
+        bg: '#ECEEF3',
         surface: '#FFFFFF',
-        raised: '#F4F4F5',
+        raised: '#EEF0F5',
+        side: '#141A33',
         ink: {
-          DEFAULT: '#171717',
-          2: '#525252',
-          3: '#737373',
+          DEFAULT: '#151A2D',
+          2: '#434A5C',
+          3: '#636A7A',
         },
         // Ledger indigo, carried over from the QA console. Used rarely:
         // primary action, selection, the one figure that matters.
@@ -29,11 +31,11 @@ export default {
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       borderColor: {
-        line: 'rgba(23,23,23,0.08)',
+        line: 'rgba(21,26,45,0.12)',
       },
       boxShadow: {
-        card: '0 1px 2px rgba(0,0,0,0.05)',
-        float: '0 8px 24px rgba(0,0,0,0.06)',
+        card: '0 1px 2px rgba(21,26,45,0.06), 0 1px 3px rgba(21,26,45,0.04)',
+        float: '0 10px 30px rgba(21,26,45,0.14)',
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.22, 1, 0.36, 1)',

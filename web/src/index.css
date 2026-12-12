@@ -60,7 +60,7 @@
     @apply w-full;
   }
   .table thead {
-    @apply border-y border-line bg-bg;
+    @apply border-y border-line bg-raised;
   }
   .table tbody {
     @apply divide-y divide-line;
@@ -69,19 +69,25 @@
     @apply transition-colors duration-150;
   }
   .table tbody tr.row-link {
-    @apply cursor-pointer hover:bg-bg;
+    @apply cursor-pointer hover:bg-raised/70;
   }
   .input {
     @apply h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm placeholder:text-ink-3 focus:border-brand/40 focus:outline-none focus:ring-2 focus:ring-brand/20;
   }
   .th {
-    @apply px-5 py-2 text-left text-xs font-normal text-ink-3 whitespace-nowrap;
+    @apply px-5 py-2 text-left text-xs font-medium text-ink-2 whitespace-nowrap;
   }
   .td {
     @apply px-5 py-3 align-middle whitespace-nowrap;
   }
   .num {
     @apply font-mono tabular-nums;
+  }
+}
+
+@media print {
+  body {
+    background: #fff;
   }
 }
 

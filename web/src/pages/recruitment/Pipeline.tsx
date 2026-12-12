@@ -142,7 +142,7 @@ export function Pipeline() {
                 key={col.stage}
                 aria-label={col.label}
                 className={`flex w-64 shrink-0 flex-col rounded-xl border border-line transition-colors ${
-                  over === col.stage ? 'bg-raised' : 'bg-raised/50'
+                  over === col.stage ? 'bg-brand/10' : 'bg-ink/[0.04]'
                 }`}
                 onDragOver={
                   canMove

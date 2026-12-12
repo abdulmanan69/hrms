@@ -560,7 +560,7 @@ export function Segmented<T extends string>({
           key={o.value}
           onClick={() => onChange(o.value)}
           className={`h-full shrink-0 whitespace-nowrap rounded-md px-3 text-sm transition-colors ${
-            value === o.value ? 'bg-raised font-medium text-ink shadow-[inset_0_0_0_1px_rgba(23,23,23,0.06)]' : 'text-ink-2 hover:text-ink'
+            value === o.value ? 'bg-brand-soft font-medium text-brand-dark' : 'text-ink-2 hover:bg-raised hover:text-ink'
           }`}
         >
           {o.label}
