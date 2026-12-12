@@ -94,7 +94,12 @@ export const DEFAULT_SETTINGS = {
     terms:
       'This offer is for the position and the monthly gross salary stated above. Salary is paid monthly, after the deductions required by law and by company policy.\n\nYour employment starts on the joining date and begins with a probation period. The offer depends on your original CNIC and documents being checked.\n\nBy signing, you accept this offer and confirm that the information you gave us is true.',
   } as { terms: string },
+  // the company's own wording for the ready-made candidate messages; an empty
+  // one means the built-in wording (web: pages/recruitment/messages.tsx)
+  messages: { interview: '', offer: '', rejection: '', hire: '' } as MessageTemplates,
 };
+
+export type MessageTemplates = { interview: string; offer: string; rejection: string; hire: string };
 
 export type SettingKey = keyof typeof DEFAULT_SETTINGS;
 type SettingValue<K extends SettingKey> = (typeof DEFAULT_SETTINGS)[K];

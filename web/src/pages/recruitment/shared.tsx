@@ -35,7 +35,7 @@ import {
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { cnicInput, date, initials, label, money, todayISO } from '../../lib/format';
-import { MessageBox, hireMessage, interviewMessage } from './messages';
+import { MessageBox, hireMessage, interviewMessage, type Message } from './messages';
 import { Field, FormError, Modal, Segmented, SipId, toast } from '../../components/ui';
 import { ElsewhereAlert, ElsewhereCheck, type ElsewhereRecord } from '../../components/Elsewhere';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
@@ -312,7 +312,7 @@ export function ScheduleInterviewModal({
   const qc = useQueryClient();
   const { user } = useAuth();
   /** set once scheduled: the message to send the candidate */
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<Message | null>(null);
   const [applicationId, setApplicationId] = useState<number>(0);
   const [when, setWhen] = useState('');
   const [mode, setMode] = useState<Mode>('online');

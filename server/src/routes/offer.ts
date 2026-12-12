@@ -108,10 +108,26 @@ export async function makeOffer(tx: Tx, req: FastifyRequest, current: AppRow, ca
   return application;
 }
 
+const EMPTY_MESSAGES = { interview: '', offer: '', rejection: '', hire: '' };
+
 export async function offerAdminRoutes(app: FastifyInstance): Promise<void> {
   const view = { preHandler: requirePermission('recruitment.view') };
 
   app.get('/offer/defaults', view, async () => ({ terms: (await getSetting(db, 'offer')).terms }));
+
+  // The company's wording for the ready-made messages. {placeholders} are filled in the browser.
+  app.get('/messages', view, async () => ({ templates: { ...EMPTY_MESSAGES, ...(await getSetting(db, 'messages')) } }));
+
+  app.put('/messages', { preHandler: requirePermission('recruitment.manage') }, async (req) => {
+    const text = z.string().trim().max(2000);
+    const body = z.object({ interview: text, offer: text, rejection: text, hire: text }).partial().parse(req.body);
+    if (body.offer && !body.offer.includes('{link}')) {
+      throw new ValidationError('The offer message must contain {link}, or the candidate has no way to sign');
+    }
+    const templates = { ...EMPTY_MESSAGES, ...(await getSetting(db, 'messages')), ...body };
+    await setSetting(db, 'messages', templates, req.auth.userId);
+    return { templates };
+  });
 
   app.post('/applications/:id/offer', view, async (req) => {
     const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
