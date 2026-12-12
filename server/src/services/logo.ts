@@ -23,7 +23,7 @@ export async function normalizeLogo(input: Buffer, mimeType: string): Promise<Bu
   if (input.length === 0) throw new ValidationError('The file is empty');
   if (input.length > MAX_BYTES) throw new ValidationError('The logo is larger than 2 MB. Use a smaller image');
   try {
-    let img = sharp(input, { failOn: 'error', limitInputPixels: 30_000_000 }).rotate();
+    let img = sharp(input, { failOn: 'error', limitInputPixels: 80_000_000 }).rotate();
     try {
       img = sharp(await img.trim().toBuffer());
     } catch {

@@ -474,6 +474,31 @@ const MODES: Array<{ value: FieldMode; label: string }> = [
 ];
 const sameForm = (a: ApplyFormSettings, b: ApplyFormSettings) => JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * A logo from a designer is often print-size (10,000 px wide, many MB). The
+ * browser scales it down before it is sent, so any size can be picked. When
+ * the browser cannot read the image, the file goes up as it is and the server
+ * decides.
+ */
+async function shrinkLogo(file: File): Promise<File> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1200 / bitmap.width, 480 / bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return blob ? new File([blob], 'logo.png', { type: 'image/png' }) : file;
+  } catch {
+    return file;
+  }
+}
+
 /** The company logo: shown on the application page, the offer page and the signed offer letter. */
 function LogoCard({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
@@ -486,7 +511,7 @@ function LogoCard({ canManage }: { canManage: boolean }) {
     toast(text);
   };
   const fail = (e: unknown) => toast(e instanceof Error ? e.message : 'Could not save the logo', 'bad');
-  const save = useMutation({ mutationFn: applyApi.saveLogo, onSuccess: done('Logo saved. Links and new offer letters show it now'), onError: fail });
+  const save = useMutation({ mutationFn: async (file: File) => applyApi.saveLogo(await shrinkLogo(file)), onSuccess: done('Logo saved. Links and new offer letters show it now'), onError: fail });
   const remove = useMutation({ mutationFn: applyApi.removeLogo, onSuccess: done('Logo removed'), onError: fail });
   const logo = q.data?.logo ?? null;
   const busy = save.isPending || remove.isPending;
@@ -512,7 +537,7 @@ function LogoCard({ canManage }: { canManage: boolean }) {
                 </button>
               )}
             </div>
-            <p className="mt-2 text-xs text-ink-3">PNG, JPG or WebP, up to 2 MB. A wide logo on a white or clear background looks best.</p>
+            <p className="mt-2 text-xs text-ink-3">PNG, JPG or WebP, any size. A wide logo on a white or clear background looks best.</p>
             <input
               ref={pick}
               type="file"
