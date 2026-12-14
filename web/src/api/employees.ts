@@ -268,6 +268,8 @@ export const employeesApi = {
   updateDepartment: (id: number, body: { name?: string; active?: boolean }) => api<Department>(`/org/departments/${id}`, { method: 'PATCH', body }),
   createDesignation: (body: DesignationInput & { title: string }) => api<Designation>('/org/designations', { method: 'POST', body }),
   updateDesignation: (id: number, body: DesignationInput) => api<Designation>(`/org/designations/${id}`, { method: 'PATCH', body }),
+  deleteDepartment: (id: number) => api<void>(`/org/departments/${id}`, { method: 'DELETE' }),
+  deleteDesignation: (id: number) => api<void>(`/org/designations/${id}`, { method: 'DELETE' }),
   applyStandardStructure: () => api<StructureResult>('/org/standard-structure', { method: 'POST' }),
 };
 

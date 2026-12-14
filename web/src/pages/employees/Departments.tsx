@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { FileText, Pencil, Plus } from 'lucide-react';
+import { FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Card, CardHead, ConfirmModal, EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHeader, StatusTag, toast } from '../../components/ui';
 import { empKeys, employeesApi, type Department, type Designation } from '../../api/employees';
 import { useInvalidateEmployees } from './parts';
@@ -100,6 +100,15 @@ function DepartmentsCard({ rows }: { rows: Department[] }) {
     },
     onError: (e) => toast(e.message, 'bad'),
   });
+  const [deleting, setDeleting] = useState<Department | null>(null);
+  const remove = useMutation({
+    mutationFn: (d: Department) => employeesApi.deleteDepartment(d.id),
+    onSuccess: (_r, d) => {
+      invalidate();
+      toast(`${d.name} deleted`);
+      setDeleting(null);
+    },
+  });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (name.trim()) save.mutate();
@@ -149,6 +158,17 @@ function DepartmentsCard({ rows }: { rows: Department[] }) {
                     <button className="btn-ghost btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate(d)}>
                       {d.active ? 'Retire' : 'Restore'}
                     </button>
+                    <button
+                      className="icon-btn"
+                      onClick={() => {
+                        remove.reset();
+                        setDeleting(d);
+                      }}
+                      aria-label={`Delete ${d.name}`}
+                      title="Delete (only when nothing uses it)"
+                    >
+                      <Trash2 {...ICON} />
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -156,6 +176,18 @@ function DepartmentsCard({ rows }: { rows: Department[] }) {
           </tbody>
         </table>
       )}
+      <ConfirmModal
+        open={deleting !== null}
+        title={`Delete ${deleting?.name ?? ''}`}
+        confirmLabel="Delete"
+        danger
+        busy={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+        onClose={() => setDeleting(null)}
+        body="For a department added by mistake. It is deleted for good, and only when no designation, employee, application or application link uses it."
+      >
+        <FormError message={remove.error?.message} />
+      </ConfirmModal>
       <Modal
         open={editing !== null}
         onClose={() => setEditing(null)}
@@ -242,6 +274,16 @@ function DesignationsCard({ rows, departments }: { rows: Designation[]; departme
       toast(d.active ? `${d.title} is back in use` : `${d.title} retired`);
     },
     onError: (e) => toast(e.message, 'bad'),
+  });
+
+  const [deleting, setDeleting] = useState<Designation | null>(null);
+  const remove = useMutation({
+    mutationFn: (d: Designation) => employeesApi.deleteDesignation(d.id),
+    onSuccess: (_r, d) => {
+      invalidate();
+      toast(`${d.title} deleted`);
+      setDeleting(null);
+    },
   });
 
   /** Rows arrive senior first inside each department; group them by department, then by team. */
@@ -352,6 +394,17 @@ function DesignationsCard({ rows, departments }: { rows: Designation[]; departme
                               <button className="btn-ghost btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate(d)}>
                                 {d.active ? 'Retire' : 'Restore'}
                               </button>
+                              <button
+                                className="icon-btn"
+                                onClick={() => {
+                                  remove.reset();
+                                  setDeleting(d);
+                                }}
+                                aria-label={`Delete ${d.title}`}
+                                title="Delete (only when no one holds it)"
+                              >
+                                <Trash2 {...ICON} />
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -365,6 +418,18 @@ function DesignationsCard({ rows, departments }: { rows: Designation[]; departme
         </div>
       )}
 
+      <ConfirmModal
+        open={deleting !== null}
+        title={`Delete ${deleting?.title ?? ''}`}
+        confirmLabel="Delete"
+        danger
+        busy={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+        onClose={() => setDeleting(null)}
+        body="For a designation added by mistake. It is deleted for good, with its job description, and only when no employee record holds it."
+      >
+        <FormError message={remove.error?.message} />
+      </ConfirmModal>
       <Modal
         open={reading !== null}
         onClose={() => setReading(null)}
