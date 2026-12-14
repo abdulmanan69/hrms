@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STANDARD_STRUCTURE, matchDepartment, wouldLoop } from './orgStructure.js';
+import { LEGACY_DESIGNATIONS, STANDARD_STRUCTURE, matchDepartment, wouldLoop } from './orgStructure.js';
 
 describe('standard structure', () => {
   it('has seven departments with unique names and titles', () => {
@@ -39,6 +39,16 @@ describe('standard structure', () => {
       'Security Officer',
       'Janitorial Staff',
     ]);
+  });
+});
+
+describe('starter designations', () => {
+  const titles = STANDARD_STRUCTURE.flatMap((d) => d.designations.map((x) => x.title));
+  it('each one is replaced by a standard designation and is not one itself', () => {
+    for (const [old, next] of Object.entries(LEGACY_DESIGNATIONS)) {
+      expect(titles).toContain(next);
+      expect(titles).not.toContain(old);
+    }
   });
 });
 

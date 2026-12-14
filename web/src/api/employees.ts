@@ -218,6 +218,9 @@ export interface StructureResult {
   departmentsRenamed: number;
   designationsAdded: number;
   designationsUpdated: number;
+  designationsRemoved: number;
+  departmentsRemoved: number;
+  employeesMoved: number;
 }
 export interface Person {
   sipId: string;

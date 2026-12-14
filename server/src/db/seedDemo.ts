@@ -18,7 +18,8 @@ import { addDays, todayISO, workingDaysBetween } from '../lib/dates.js';
 import { createEmployee } from '../services/employees.js';
 import { appendLedger, balanceOf } from '../services/leaveLedger.js';
 import { currentCompanyId, db, rootDb, runInCompany, type Tx } from './client.js';
-import { DEFAULT_DEPARTMENTS, DEFAULT_LEAVE_TYPES, setupCompany } from '../services/companySetup.js';
+import { DEFAULT_LEAVE_TYPES, setupCompany } from '../services/companySetup.js';
+import { applyStandardStructure } from '../services/orgStructure.js';
 import { writeAudit } from '../lib/audit.js';
 import { runQuiet } from '../lib/quiet.js';
 import { ConflictError, NotFoundError } from '../lib/errors.js';
@@ -60,46 +61,60 @@ const LAST = ['Siddiqui', 'Tariq', 'Khalid', 'Mehmood', 'Javed', 'Raza', 'Farooq
 const CITIES = ['Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad'];
 const BANKS = ['Meezan Bank', 'HBL', 'UBL', 'Allied Bank', 'Bank Alfalah', 'MCB'];
 
-/** Monthly gross by designation (PKR). */
+/** Monthly gross by designation (PKR). Titles come from the standard structure. */
 const PAY: Record<string, [number, number]> = {
-  'Sales Associate': [55_000, 70_000],
-  'Senior Sales Associate': [75_000, 95_000],
-  'Team Lead, Sales': [120_000, 150_000],
-  'Operations Executive': [60_000, 80_000],
   'Operations Manager': [170_000, 210_000],
-  'QA Analyst': [60_000, 75_000],
-  'QA Lead': [110_000, 135_000],
-  'HR Officer': [70_000, 90_000],
-  Recruiter: [65_000, 85_000],
-  'HR Manager': [180_000, 220_000],
-  Accountant: [80_000, 100_000],
-  'Payroll Officer': [85_000, 105_000],
-  'Finance Manager': [200_000, 240_000],
-  'IT Support Engineer': [70_000, 90_000],
-  'Software Engineer': [150_000, 220_000],
+  'Fronter Floor Manager': [130_000, 160_000],
+  'Fronter Team Lead': [95_000, 120_000],
+  Fronter: [55_000, 70_000],
+  'Closer Manager': [140_000, 170_000],
+  'Closer Team Lead': [105_000, 130_000],
+  Closer: [75_000, 95_000],
+  'Quality Manager': [130_000, 160_000],
+  'Quality Supervisor': [85_000, 105_000],
+  'Quality Executive': [60_000, 75_000],
   'IT Manager': [250_000, 300_000],
+  'IT Executive': [70_000, 110_000],
+  'Admin Manager': [110_000, 140_000],
+  'Office Assistant': [38_000, 45_000],
+  'Security Officer': [40_000, 48_000],
+  'Janitorial Staff': [37_000, 42_000],
+  'Accounts Manager': [200_000, 240_000],
+  'Accounts Executive': [80_000, 105_000],
+  'MIS Manager': [140_000, 170_000],
+  'MIS Executive': [60_000, 80_000],
+  'HR Manager': [180_000, 220_000],
+  'HR Executive': [65_000, 90_000],
+  'HR Intern': [25_000, 30_000],
 };
 
 /** Head count per designation; leads are created first and manage their department. */
 const PLAN: Array<[string, number]> = [
-  ['Team Lead, Sales', 2],
   ['Operations Manager', 1],
-  ['QA Lead', 1],
-  ['HR Manager', 1],
-  ['Finance Manager', 1],
+  ['Quality Manager', 1],
   ['IT Manager', 1],
-  ['Sales Associate', 14],
-  ['Senior Sales Associate', 5],
-  ['Operations Executive', 5],
-  ['QA Analyst', 4],
-  ['HR Officer', 2],
-  ['Recruiter', 1],
-  ['Accountant', 1],
-  ['Payroll Officer', 1],
-  ['IT Support Engineer', 2],
-  ['Software Engineer', 2],
+  ['Admin Manager', 1],
+  ['Accounts Manager', 1],
+  ['MIS Manager', 1],
+  ['HR Manager', 1],
+  ['Fronter Floor Manager', 1],
+  ['Closer Manager', 1],
+  ['Fronter Team Lead', 2],
+  ['Closer Team Lead', 1],
+  ['Fronter', 12],
+  ['Closer', 5],
+  ['Quality Supervisor', 1],
+  ['Quality Executive', 3],
+  ['IT Executive', 2],
+  ['Office Assistant', 1],
+  ['Security Officer', 1],
+  ['Janitorial Staff', 1],
+  ['Accounts Executive', 2],
+  ['MIS Executive', 2],
+  ['HR Executive', 2],
+  ['HR Intern', 1],
 ];
-const LEADS = new Set(['Team Lead, Sales', 'Operations Manager', 'QA Lead', 'HR Manager', 'Finance Manager', 'IT Manager']);
+const LEADS = new Set(['Operations Manager', 'Quality Manager', 'IT Manager', 'Admin Manager', 'Accounts Manager', 'MIS Manager', 'HR Manager']);
 
 function cnic(): string {
   const d = (n: number) => Array.from({ length: n }, () => between(0, 9)).join('');
@@ -162,15 +177,9 @@ export async function loadDemoIntoCompany(companyId: number): Promise<{ employee
   );
 }
 
-/** The departments, designations and leave types the demo set needs; adds only what is missing. */
+/** The standard departments and designations, and the leave types the demo set needs; adds only what is missing. */
 async function ensureBaseData(tx: Tx): Promise<void> {
-  for (const [name, titles] of Object.entries(DEFAULT_DEPARTMENTS)) {
-    let [dept] = await tx.select().from(departments).where(eq(departments.name, name));
-    if (!dept) [dept] = await tx.insert(departments).values({ name }).returning();
-    const have = new Set((await tx.select({ title: designations.title }).from(designations)).map((d) => d.title));
-    const missing = titles.filter((t) => !have.has(t));
-    if (missing.length) await tx.insert(designations).values(missing.map((title) => ({ title, departmentId: dept.id })));
-  }
+  await applyStandardStructure();
   const types = new Set((await tx.select({ name: leaveTypes.name }).from(leaveTypes)).map((t) => t.name));
   const missingTypes = DEFAULT_LEAVE_TYPES.filter((t) => !types.has(t.name));
   if (missingTypes.length) await tx.insert(leaveTypes).values(missingTypes);
@@ -195,7 +204,7 @@ async function seedElsewhereCandidates(tx: Tx, today: string): Promise<void> {
       .returning();
     const [a] = await tx
       .insert(applications)
-      .values({ candidateId: c.id, positionApplied: 'Sales Associate', applicationDate: today, status: 'pending', currentStage: 'application_received' })
+      .values({ candidateId: c.id, positionApplied: 'Fronter', applicationDate: today, status: 'pending', currentStage: 'application_received' })
       .returning();
     await tx.insert(stageHistory).values({ applicationId: a.id, fromStage: null, toStage: 'application_received', note: 'Application created' });
   }
@@ -321,7 +330,7 @@ async function seedCompanyDemo(): Promise<void> {
       { firstName: 'Mahnoor', lastName: 'Iqbal', missing: 'contract' },
       { firstName: 'Kamran', lastName: 'Shah', missing: 'both' },
     ];
-    const sales = desigs.find((d) => d.title === 'Sales Associate')!;
+    const sales = desigs.find((d) => d.title === 'Fronter')!;
     const salesLead = leadOf.get(sales.departmentId!)?.[0] ?? null;
     for (const h of newHires) {
       const emp = await createEmployee(
@@ -368,7 +377,7 @@ async function seedCompanyDemo(): Promise<void> {
       today,
       staff.map((s) => s.sipId),
     );
-    await seedRecruitment(tx, today, depts.find((d) => d.name === 'Sales')?.id ?? null);
+    await seedRecruitment(tx, today, depts.find((d) => d.name === 'Operations')?.id ?? null);
     if (D.mixed) await seedElsewhereCandidates(tx, today);
     console.log(`Demo data: ${staff.length + newHires.length} employees`);
   });
@@ -476,7 +485,7 @@ async function seedLeave(tx: Tx, today: string, demoStaff: string[]): Promise<vo
 
 async function seedRecruitment(tx: Tx, today: string, salesDeptId: number | null): Promise<void> {
   const recruiter = (await tx.select({ id: users.id }).from(users).where(eq(users.email, `recruiter@${D.domain}`)))[0]?.id ?? null;
-  const positions = ['Sales Associate', 'Sales Associate', 'Sales Associate', 'QA Analyst', 'Operations Executive', 'Software Engineer'];
+  const positions = ['Fronter', 'Fronter', 'Fronter', 'Closer', 'Quality Executive', 'IT Executive'];
   const sources = ['Rozee.pk', 'LinkedIn', 'Referral', 'Walk-in', 'Facebook jobs', 'Indeed'];
   const STAGES: PipelineStage[] = [
     'application_received',
@@ -524,7 +533,7 @@ async function seedRecruitment(tx: Tx, today: string, salesDeptId: number | null
         .values({
           candidateId: c.id,
           positionApplied: position,
-          departmentId: position.startsWith('Sales') ? salesDeptId : null,
+          departmentId: position === 'Fronter' || position === 'Closer' ? salesDeptId : null,
           applicationDate: applied,
           status: statusOf[stage],
           currentStage: stage,

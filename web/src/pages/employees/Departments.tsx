@@ -14,8 +14,12 @@ export function Departments() {
     onSuccess: (r) => {
       invalidate();
       setAsking(false);
-      const added = r.departmentsAdded + r.designationsAdded;
-      toast(added ? `${r.departmentsAdded} departments and ${r.designationsAdded} designations added` : 'The standard structure is already in place');
+      const changed = r.departmentsAdded + r.designationsAdded + r.designationsRemoved + r.departmentsRemoved;
+      toast(
+        changed
+          ? `${r.designationsAdded} designations added, ${r.designationsRemoved} old ones removed, ${r.employeesMoved} employees moved`
+          : 'The standard structure is already in place',
+      );
     },
     onError: (e) => toast(e.message, 'bad'),
   });
@@ -29,22 +33,23 @@ export function Departments() {
         subtitle="Who sits where and who reports to whom. What a person can do in the app comes from their role, not from their designation"
         actions={
           <button className="btn-secondary" onClick={() => setAsking(true)}>
-            Add the standard structure
+            Use the standard structure
           </button>
         }
       />
       <ConfirmModal
         open={asking}
-        title="Add the standard structure"
-        confirmLabel="Add it"
+        title="Use the standard structure"
+        confirmLabel="Apply"
         busy={apply.isPending}
         onConfirm={() => apply.mutate()}
         onClose={() => setAsking(false)}
         body={
           <>
             Adds the seven standard departments (Operations, Quality Assurance, IT, Administration, Accounts &amp; Finance, MIS, Human Resources) with
-            their designations and reporting lines. Quality is renamed Quality Assurance and Finance is renamed Accounts &amp; Finance. Nothing is
-            deleted, no employee is moved, and job descriptions already written are kept.
+            their designations and reporting lines, and removes the old starter designations and the Sales department. People on an old designation
+            move to the one that replaces it: Sales Associate and Operations Executive become Fronter, Senior Sales Associate becomes Closer, QA
+            Analyst becomes Quality Executive, and so on. Designations you added yourself and job descriptions already written are kept.
           </>
         }
       />

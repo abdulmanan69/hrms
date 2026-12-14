@@ -6,9 +6,9 @@
  * role, never from their designation; and each employee's own manager is set
  * on their record, whatever the designation chain says.
  */
-import { eq } from 'drizzle-orm';
+import { count, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { departments, designations } from '../db/schema.js';
+import { applications, applyLinks, departments, designations, employees } from '../db/schema.js';
 
 export interface StandardDesignation {
   title: string;
@@ -66,6 +66,28 @@ export const STANDARD_STRUCTURE: StandardDepartment[] = [
   { name: 'Human Resources', aliases: ['HR'], designations: ladder('HR') },
 ];
 
+/**
+ * The starter designations every company was created with before the standard
+ * structure, and the standard designation that takes over from each.
+ */
+export const LEGACY_DESIGNATIONS: Record<string, string> = {
+  'Sales Associate': 'Fronter',
+  'Senior Sales Associate': 'Closer',
+  'Team Lead, Sales': 'Fronter Team Lead',
+  'Operations Executive': 'Fronter',
+  'QA Analyst': 'Quality Executive',
+  'QA Lead': 'Quality Supervisor',
+  'HR Officer': 'HR Executive',
+  Recruiter: 'HR Executive',
+  Accountant: 'Accounts Executive',
+  'Payroll Officer': 'Accounts Executive',
+  'Finance Manager': 'Accounts Manager',
+  'IT Support Engineer': 'IT Executive',
+  'Software Engineer': 'IT Executive',
+};
+/** The starter department with no place in the standard structure, and where its people go. */
+const LEGACY_DEPARTMENT = { name: 'Sales', movesTo: 'Operations' };
+
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** The existing department a standard one stands for: its own name first, then an older name. */
@@ -91,16 +113,30 @@ export interface StructureResult {
   departmentsRenamed: number;
   designationsAdded: number;
   designationsUpdated: number;
+  /** starter designations taken away, their people moved to the standard one */
+  designationsRemoved: number;
+  departmentsRemoved: number;
+  employeesMoved: number;
 }
 
 /**
- * Bring the current company up to the standard structure. Only adds and
- * arranges: nothing is deleted or retired, no employee is moved, and a job
- * description already written is kept. Safe to run again.
+ * Bring the current company up to the standard structure: add and arrange the
+ * standard departments and designations, then take away the old starter ones,
+ * moving their people to the standard designation that replaces each.
+ * Designations and departments the company made itself are left alone, and a
+ * job description already written is kept. Safe to run again.
  * Call inside a company context.
  */
 export async function applyStandardStructure(): Promise<StructureResult> {
-  const result: StructureResult = { departmentsAdded: 0, departmentsRenamed: 0, designationsAdded: 0, designationsUpdated: 0 };
+  const result: StructureResult = {
+    departmentsAdded: 0,
+    departmentsRenamed: 0,
+    designationsAdded: 0,
+    designationsUpdated: 0,
+    designationsRemoved: 0,
+    departmentsRemoved: 0,
+    employeesMoved: 0,
+  };
   const depts = await db.select().from(departments);
   const desigs = await db.select().from(designations);
 
@@ -143,5 +179,39 @@ export async function applyStandardStructure(): Promise<StructureResult> {
         .where(eq(designations.id, idByTitle.get(d.title)!));
     }
   }
+  await removeStarters(result);
   return result;
+}
+
+async function removeStarters(result: StructureResult): Promise<void> {
+  const desigs = await db.select().from(designations);
+  for (const old of desigs) {
+    const takesOver = Object.entries(LEGACY_DESIGNATIONS).find(([title]) => same(title, old.title))?.[1];
+    if (!takesOver) continue;
+    const next = desigs.find((d) => d.title === takesOver && d.departmentId != null);
+    if (!next) continue;
+    const moved = await db
+      .update(employees)
+      .set({ designationId: next.id, departmentId: next.departmentId })
+      .where(eq(employees.designationId, old.id))
+      .returning({ sipId: employees.sipId });
+    result.employeesMoved += moved.length;
+    await db.update(designations).set({ reportsToId: next.id }).where(eq(designations.reportsToId, old.id));
+    await db.delete(designations).where(eq(designations.id, old.id));
+    result.designationsRemoved++;
+  }
+
+  const depts = await db.select().from(departments);
+  const old = depts.find((d) => same(d.name, LEGACY_DEPARTMENT.name));
+  const next = depts.find((d) => d.name === LEGACY_DEPARTMENT.movesTo);
+  if (!old || !next) return;
+  // a department with designations of the company's own is still theirs: keep it
+  const [{ n }] = await db.select({ n: count() }).from(designations).where(eq(designations.departmentId, old.id));
+  if (n > 0) return;
+  const moved = await db.update(employees).set({ departmentId: next.id }).where(eq(employees.departmentId, old.id)).returning({ sipId: employees.sipId });
+  result.employeesMoved += moved.length;
+  await db.update(applications).set({ departmentId: next.id }).where(eq(applications.departmentId, old.id));
+  await db.update(applyLinks).set({ departmentId: next.id }).where(eq(applyLinks.departmentId, old.id));
+  await db.delete(departments).where(eq(departments.id, old.id));
+  result.departmentsRemoved++;
 }

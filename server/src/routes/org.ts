@@ -187,13 +187,13 @@ export async function orgRoutes(app: FastifyInstance): Promise<void> {
     return after;
   });
 
-  /** Add the standard departments and designations to this company. Adds and arranges only. */
+  /** Bring this company to the standard structure and take away the old starter designations. */
   app.post('/standard-structure', manage, async (req) => {
     const result = await applyStandardStructure();
     await writeAudit(db, req, {
       action: 'update',
       entity: 'department',
-            summary: `applied the standard structure: ${result.departmentsAdded} departments and ${result.designationsAdded} designations added`,
+            summary: `applied the standard structure: ${result.designationsAdded} designations added, ${result.designationsRemoved} old ones removed, ${result.employeesMoved} employees moved`,
       after: result,
     });
     return result;

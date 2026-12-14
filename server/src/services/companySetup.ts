@@ -10,16 +10,6 @@ import { departments, leaveTypes, roles, settings } from '../db/schema.js';
 import { DEFAULT_SETTINGS } from './settings.js';
 import { applyStandardStructure } from './orgStructure.js';
 
-/** Used by the demo seed only; a new company starts with the standard structure. */
-export const DEFAULT_DEPARTMENTS: Record<string, string[]> = {
-  Sales: ['Sales Associate', 'Senior Sales Associate', 'Team Lead, Sales'],
-  Operations: ['Operations Executive', 'Operations Manager'],
-  Quality: ['QA Analyst', 'QA Lead'],
-  'Human Resources': ['HR Officer', 'Recruiter', 'HR Manager'],
-  Finance: ['Accountant', 'Payroll Officer', 'Finance Manager'],
-  IT: ['IT Support Engineer', 'Software Engineer', 'IT Manager'],
-};
-
 export const DEFAULT_LEAVE_TYPES = [
   { name: 'Casual', annualEntitlementDays: 10, isPaid: true, accrualRule: 'annual' as const, carryForwardMax: 0, sortOrder: 1 },
   { name: 'Sick', annualEntitlementDays: 8, isPaid: true, accrualRule: 'annual' as const, carryForwardMax: 0, sortOrder: 2 },
