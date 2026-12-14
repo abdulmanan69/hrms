@@ -398,3 +398,28 @@ export function HistoryTimeline({ sipId }: { sipId: string }) {
     </div>
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Job description                                                      */
+/* ------------------------------------------------------------------ */
+
+/** The job description of a designation, or nothing when none is written. */
+export function JobDescription({ designationId }: { designationId: number | null }) {
+  const desigs = useQuery({ queryKey: empKeys.designations, queryFn: employeesApi.designations, enabled: designationId != null });
+  const d = desigs.data?.data.find((x) => x.id === designationId);
+  if (!d?.jobDescription) return null;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div className="min-w-0">
+          <p className="card-title">Job description</p>
+          <p className="text-xs text-ink-3">
+            {d.title}
+            {d.reportsToTitle ? `. Usually reports to ${d.reportsToTitle}` : ''}
+          </p>
+        </div>
+      </div>
+      <p className="whitespace-pre-wrap px-5 pb-5 text-sm leading-relaxed text-ink-2">{d.jobDescription}</p>
+    </div>
+  );
+}

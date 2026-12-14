@@ -1,19 +1,54 @@
-import { useState, type FormEvent } from 'react';
+import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Pencil, Plus } from 'lucide-react';
-import { Card, CardHead, EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHeader, StatusTag, toast } from '../../components/ui';
+import { FileText, Pencil, Plus } from 'lucide-react';
+import { Card, CardHead, ConfirmModal, EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHeader, StatusTag, toast } from '../../components/ui';
 import { empKeys, employeesApi, type Department, type Designation } from '../../api/employees';
 import { useInvalidateEmployees } from './parts';
 
 export function Departments() {
+  const invalidate = useInvalidateEmployees();
+  const [asking, setAsking] = useState(false);
+  const apply = useMutation({
+    mutationFn: employeesApi.applyStandardStructure,
+    onSuccess: (r) => {
+      invalidate();
+      setAsking(false);
+      const added = r.departmentsAdded + r.designationsAdded;
+      toast(added ? `${r.departmentsAdded} departments and ${r.designationsAdded} designations added` : 'The standard structure is already in place');
+    },
+    onError: (e) => toast(e.message, 'bad'),
+  });
   const depts = useQuery({ queryKey: empKeys.departments, queryFn: employeesApi.departments });
   const desigs = useQuery({ queryKey: empKeys.designations, queryFn: employeesApi.designations });
 
   return (
     <div className="rise">
-      <PageHeader title="Departments and designations" subtitle="The lists used on employee records, payroll and leave. Retired entries stay on existing records" />
-      <div className="grid gap-4 xl:grid-cols-2">
+      <PageHeader
+        title="Departments and designations"
+        subtitle="Who sits where and who reports to whom. What a person can do in the app comes from their role, not from their designation"
+        actions={
+          <button className="btn-secondary" onClick={() => setAsking(true)}>
+            Add the standard structure
+          </button>
+        }
+      />
+      <ConfirmModal
+        open={asking}
+        title="Add the standard structure"
+        confirmLabel="Add it"
+        busy={apply.isPending}
+        onConfirm={() => apply.mutate()}
+        onClose={() => setAsking(false)}
+        body={
+          <>
+            Adds the seven standard departments (Operations, Quality Assurance, IT, Administration, Accounts &amp; Finance, MIS, Human Resources) with
+            their designations and reporting lines. Quality is renamed Quality Assurance and Finance is renamed Accounts &amp; Finance. Nothing is
+            deleted, no employee is moved, and job descriptions already written are kept.
+          </>
+        }
+      />
+      <div className="grid items-start gap-4 xl:grid-cols-[2fr_3fr]">
         {depts.isLoading ? (
           <Loading />
         ) : depts.error ? (
@@ -144,28 +179,54 @@ function DepartmentsCard({ rows }: { rows: Department[] }) {
 
 /* ------------------------------------------------------------------ */
 
+interface DesignationForm {
+  title: string;
+  departmentId: string;
+  team: string;
+  reportsToId: string;
+  sortOrder: string;
+  jobDescription: string;
+}
+
 function DesignationsCard({ rows, departments }: { rows: Designation[]; departments: Department[] }) {
   const invalidate = useInvalidateEmployees();
   const [editing, setEditing] = useState<Designation | 'new' | null>(null);
-  const [title, setTitle] = useState('');
-  const [deptId, setDeptId] = useState('');
+  const [f, setF] = useState<DesignationForm>({ title: '', departmentId: '', team: '', reportsToId: '', sortOrder: '', jobDescription: '' });
   const [filter, setFilter] = useState('');
+  const [reading, setReading] = useState<Designation | null>(null);
+  const set = (k: keyof DesignationForm) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
+
   const open = (d: Designation | 'new') => {
     setEditing(d);
-    setTitle(d === 'new' ? '' : d.title);
-    setDeptId(d === 'new' ? filter : d.departmentId == null ? '' : String(d.departmentId));
+    setF(
+      d === 'new'
+        ? { title: '', departmentId: filter, team: '', reportsToId: '', sortOrder: '', jobDescription: '' }
+        : {
+            title: d.title,
+            departmentId: d.departmentId == null ? '' : String(d.departmentId),
+            team: d.team ?? '',
+            reportsToId: d.reportsToId == null ? '' : String(d.reportsToId),
+            sortOrder: d.sortOrder ? String(d.sortOrder) : '',
+            jobDescription: d.jobDescription ?? '',
+          },
+    );
     save.reset();
   };
   const save = useMutation({
     mutationFn: () => {
-      const departmentId = deptId ? Number(deptId) : null;
-      return editing === 'new'
-        ? employeesApi.createDesignation(title.trim(), departmentId)
-        : employeesApi.updateDesignation((editing as Designation).id, { title: title.trim(), departmentId });
+      const body = {
+        title: f.title.trim(),
+        departmentId: f.departmentId ? Number(f.departmentId) : null,
+        team: f.team.trim() || null,
+        reportsToId: f.reportsToId ? Number(f.reportsToId) : null,
+        sortOrder: Math.max(0, Math.min(999, Math.round(Number(f.sortOrder) || 0))),
+        jobDescription: f.jobDescription.trim() || null,
+      };
+      return editing === 'new' ? employeesApi.createDesignation(body) : employeesApi.updateDesignation((editing as Designation).id, body);
     },
     onSuccess: () => {
       invalidate();
-      toast(editing === 'new' ? `${title.trim()} added` : 'Designation saved');
+      toast(editing === 'new' ? `${f.title.trim()} added` : 'Designation saved');
       setEditing(null);
     },
   });
@@ -177,13 +238,34 @@ function DesignationsCard({ rows, departments }: { rows: Designation[]; departme
     },
     onError: (e) => toast(e.message, 'bad'),
   });
-  const shown = rows.filter((r) => !filter || String(r.departmentId) === filter);
+
+  /** Rows arrive senior first inside each department; group them by department, then by team. */
+  const groups = useMemo(() => {
+    const shown = rows.filter((r) => !filter || String(r.departmentId) === filter);
+    const out: Array<{ key: string; name: string; teams: Array<{ team: string | null; rows: Designation[] }> }> = [];
+    for (const r of shown) {
+      const key = String(r.departmentId ?? 'none');
+      let g = out.find((x) => x.key === key);
+      if (!g) out.push((g = { key, name: r.departmentName ?? 'Any department', teams: [] }));
+      let t = g.teams.find((x) => x.team === r.team);
+      if (!t) g.teams.push((t = { team: r.team, rows: [] }));
+      t.rows.push(r);
+    }
+    return out;
+  }, [rows, filter]);
+
+  const editingId = editing && editing !== 'new' ? editing.id : null;
+  const teamOptions = [...new Set(rows.filter((r) => r.team && String(r.departmentId ?? '') === f.departmentId).map((r) => r.team as string))];
+  // same department first: that is where a designation normally reports
+  const bossOptions = rows
+    .filter((r) => r.id !== editingId && (r.active || String(r.id) === f.reportsToId))
+    .sort((a, b) => Number(String(b.departmentId ?? '') === f.departmentId) - Number(String(a.departmentId ?? '') === f.departmentId));
 
   return (
     <Card className="overflow-hidden">
       <CardHead
         title="Designations"
-        meta="A designation can belong to one department"
+        meta="Most senior first. Reports to is the usual line; each employee's own manager is set on their record"
         actions={
           <>
             <select className="input h-8 w-44" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter by department">
@@ -201,51 +283,121 @@ function DesignationsCard({ rows, departments }: { rows: Designation[]; departme
           </>
         }
       />
-      {shown.length === 0 ? (
+      {groups.length === 0 ? (
         <EmptyState bare title="No designations here" hint="Add a designation, then pick it on employee records" />
       ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th className="th">Title</th>
-              <th className="th">Department</th>
-              <th className="th">Status</th>
-              <th className="th" />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((d) => (
-              <tr key={d.id}>
-                <td className="td font-medium">{d.title}</td>
-                <td className="td text-ink-2">{d.departmentName ?? 'Any department'}</td>
-                <td className="td">
-                  <StatusTag value={d.active ? 'active' : 'inactive'} text={d.active ? 'In use' : 'Retired'} />
-                </td>
-                <td className="td">
-                  <div className="flex justify-end gap-1">
-                    <button className="icon-btn" onClick={() => open(d)} aria-label={`Edit ${d.title}`} title="Rename or move">
-                      <Pencil {...ICON} />
-                    </button>
-                    <button className="btn-ghost btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate(d)}>
-                      {d.active ? 'Retire' : 'Restore'}
-                    </button>
-                  </div>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th className="th">Title</th>
+                <th className="th">Reports to</th>
+                <th className="th text-right">People</th>
+                <th className="th">Job description</th>
+                <th className="th">Status</th>
+                <th className="th" />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {groups.map((g) => (
+                <Fragment key={g.key}>
+                  <tr>
+                    <td colSpan={6} className="bg-raised px-5 py-2 text-sm font-semibold text-ink">
+                      {g.name}
+                    </td>
+                  </tr>
+                  {g.teams.map((t) => (
+                    <Fragment key={t.team ?? ''}>
+                      {t.team && (
+                        <tr>
+                          <td colSpan={6} className="px-5 pb-1 pt-3 text-xs font-medium text-ink-3">
+                            {t.team}
+                          </td>
+                        </tr>
+                      )}
+                      {t.rows.map((d) => (
+                        <tr key={d.id}>
+                          <td className="td font-medium">{d.title}</td>
+                          <td className="td text-ink-2">{d.reportsToTitle ?? <span className="text-ink-3">Top of the line</span>}</td>
+                          <td className="td num text-right">
+                            <Link to={`/employees?designationId=${d.id}&status=active`} className="transition-colors hover:text-brand">
+                              {d.headcount}
+                            </Link>
+                          </td>
+                          <td className="td">
+                            {d.jobDescription ? (
+                              <button className="btn-ghost btn-sm" onClick={() => setReading(d)}>
+                                <FileText {...ICON} className="text-ink-3" />
+                                Read
+                              </button>
+                            ) : (
+                              <button className="text-sm text-ink-3 transition-colors hover:text-brand" onClick={() => open(d)}>
+                                Not written
+                              </button>
+                            )}
+                          </td>
+                          <td className="td">
+                            <StatusTag value={d.active ? 'active' : 'inactive'} text={d.active ? 'In use' : 'Retired'} />
+                          </td>
+                          <td className="td">
+                            <div className="flex justify-end gap-1">
+                              <button className="icon-btn" onClick={() => open(d)} aria-label={`Edit ${d.title}`} title="Edit">
+                                <Pencil {...ICON} />
+                              </button>
+                              <button className="btn-ghost btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate(d)}>
+                                {d.active ? 'Retire' : 'Restore'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
+
+      <Modal
+        open={reading !== null}
+        onClose={() => setReading(null)}
+        title={reading ? `Job description: ${reading.title}` : ''}
+        description={reading?.departmentName ?? undefined}
+        wide
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setReading(null)}>
+              Close
+            </button>
+            <button
+              className="btn-primary"
+              onClick={() => {
+                const d = reading!;
+                setReading(null);
+                open(d);
+              }}
+            >
+              Edit
+            </button>
+          </>
+        }
+      >
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-2">{reading?.jobDescription}</p>
+      </Modal>
+
       <Modal
         open={editing !== null}
         onClose={() => setEditing(null)}
-        title={editing === 'new' ? 'Add designation' : 'Rename or move designation'}
+        title={editing === 'new' ? 'Add designation' : 'Edit designation'}
+        wide
         footer={
           <>
             <button className="btn-secondary" onClick={() => setEditing(null)}>
               Cancel
             </button>
-            <button className="btn-primary" disabled={!title.trim() || save.isPending} onClick={() => save.mutate()}>
+            <button className="btn-primary" disabled={!f.title.trim() || save.isPending} onClick={() => save.mutate()}>
               {editing === 'new' ? 'Add designation' : 'Save'}
             </button>
           </>
@@ -254,24 +406,51 @@ function DesignationsCard({ rows, departments }: { rows: Designation[]; departme
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (title.trim()) save.mutate();
+            if (f.title.trim()) save.mutate();
           }}
           className="space-y-4"
         >
-          <Field label="Title" required>
-            <input className="input" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
-          <Field label="Department" hint="Moving a designation does not change the department on existing records">
-            <select className="input" value={deptId} onChange={(e) => setDeptId(e.target.value)}>
-              <option value="">Any department</option>
-              {departments
-                .filter((d) => d.active || String(d.id) === deptId)
-                .map((d) => (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Title" required>
+              <input className="input" autoFocus value={f.title} onChange={set('title')} />
+            </Field>
+            <Field label="Department" hint="Moving a designation does not change the department on existing records">
+              <select className="input" value={f.departmentId} onChange={set('departmentId')}>
+                <option value="">Any department</option>
+                {departments
+                  .filter((d) => d.active || String(d.id) === f.departmentId)
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="Team" hint="Optional group inside the department, such as Fronter Team">
+              <input className="input" list="designation-teams" value={f.team} onChange={set('team')} maxLength={60} />
+              <datalist id="designation-teams">
+                {teamOptions.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Reports to" hint="The usual line. It does not set anyone's manager or access">
+              <select className="input" value={f.reportsToId} onChange={set('reportsToId')}>
+                <option value="">No one (top of the line)</option>
+                {bossOptions.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.name}
+                    {d.title}
+                    {d.departmentName && String(d.departmentId) !== f.departmentId ? ` (${d.departmentName})` : ''}
                   </option>
                 ))}
-            </select>
+              </select>
+            </Field>
+            <Field label="Place in the department" hint="1 is the most senior. Leave empty to list it last">
+              <input className="input" type="number" min={1} max={999} value={f.sortOrder} onChange={set('sortOrder')} />
+            </Field>
+          </div>
+          <Field label="Job description" hint="Duties and requirements. Shown on the profile of everyone with this designation">
+            <textarea className="input min-h-48 py-2" value={f.jobDescription} onChange={set('jobDescription')} maxLength={20000} />
           </Field>
           <FormError message={save.error?.message} />
         </form>

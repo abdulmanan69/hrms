@@ -6,7 +6,7 @@ import { Avatar, Card, CardHead, DetailList, ErrorState, Field, FormError, ICON,
 import { ApiError } from '../../lib/api';
 import { date, label } from '../../lib/format';
 import { empKeys, employeesApi, type ContactInput, type EmployeeDetail } from '../../api/employees';
-import { DocumentList, useInvalidateEmployees } from './parts';
+import { DocumentList, JobDescription, useInvalidateEmployees } from './parts';
 import { statusText } from './Employees';
 
 export function MyProfile() {
@@ -89,6 +89,7 @@ function Mine({ emp }: { emp: EmployeeDetail }) {
               />
             </div>
           </Card>
+          <JobDescription designationId={emp.designationId} />
           <Card>
             <CardHead title="Identity and bank" meta="Ask HR to correct anything here" />
             <div className="px-5 pb-5">

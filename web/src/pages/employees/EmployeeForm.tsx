@@ -188,8 +188,15 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
     onChange: (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value })),
   });
 
+  // every employee sits in a department and holds a designation
+  const [missing, setMissing] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (!f.departmentId || !f.designationId) {
+      setMissing(true);
+      toast('Pick the department and the designation', 'bad');
+      return;
+    }
     save.mutate();
   };
 
@@ -316,9 +323,9 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
 
         <Section title="Employment">
           <Grid cols={3}>
-            <Field label="Department" error={err('departmentId')}>
+            <Field label="Department" required error={err('departmentId') ?? (missing && !f.departmentId ? 'Pick a department' : null)}>
               <select className="input" {...bind('departmentId')}>
-                <option value="">No department</option>
+                <option value="">Pick a department</option>
                 {(depts.data?.data ?? [])
                   .filter((d) => d.active || String(d.id) === f.departmentId)
                   .map((d) => (
@@ -328,9 +335,9 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
                   ))}
               </select>
             </Field>
-            <Field label="Designation" error={err('designationId')}>
+            <Field label="Designation" required error={err('designationId') ?? (missing && !f.designationId ? 'Pick a designation' : null)}>
               <select className="input" {...bind('designationId')}>
-                <option value="">No designation</option>
+                <option value="">{f.departmentId ? 'Pick a designation' : 'Pick the department first'}</option>
                 {designationOptions.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.title}

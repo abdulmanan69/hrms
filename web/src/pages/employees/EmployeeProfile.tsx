@@ -28,7 +28,7 @@ import { EmployeeLeavePanel } from '../leave/EmployeeLeavePanel';
 import { ConnectedAccounts } from './ConnectedAccounts';
 import { SalesPanel } from '../sales/SalesPanel';
 import { AttendancePanel } from '../attendance/AttendancePanel';
-import { DocumentList, HistoryTimeline, QuickUploadButton, ReasonModal, UploadDocumentModal, useInvalidateEmployees } from './parts';
+import { DocumentList, HistoryTimeline, JobDescription, QuickUploadButton, ReasonModal, UploadDocumentModal, useInvalidateEmployees } from './parts';
 import { statusText } from './Employees';
 
 type Tab = 'details' | 'documents' | 'salary' | 'leave' | 'attendance' | 'sales' | 'history';
@@ -362,6 +362,7 @@ function Details({ emp }: { emp: EmployeeDetail }) {
             />
           </div>
         </Card>
+        <JobDescription designationId={emp.designationId} />
         {emp.sensitiveVisible && (
           <Card>
             <CardHead title="Bank" meta="Where salary is paid" />

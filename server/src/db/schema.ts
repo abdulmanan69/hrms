@@ -313,6 +313,8 @@ export const departments = pgTable(
     id: serial('id').primaryKey(),
     companyId: companyId(),
     name: text('name').notNull(),
+    /** place in the company's list of departments; lower comes first */
+    sortOrder: integer('sort_order').notNull().default(0),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),
   },
@@ -326,11 +328,19 @@ export const designations = pgTable(
     companyId: companyId(),
     title: text('title').notNull(),
     departmentId: integer('department_id'),
+    /** group inside the department, e.g. "Fronter Team"; empty when the department has no teams */
+    team: text('team'),
+    /** seniority inside the department: lower is more senior */
+    sortOrder: integer('sort_order').notNull().default(0),
+    /** the designation this one normally reports to. A guide only: each employee has their own manager */
+    reportsToId: integer('reports_to_id'),
+    jobDescription: text('job_description'),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => [
     unique('designations_company_id_uq').on(t.companyId, t.id),
+    foreignKey({ name: 'designations_reports_to_fk', columns: [t.companyId, t.reportsToId], foreignColumns: [t.companyId, t.id] }),
     foreignKey({ name: 'designations_department_fk', columns: [t.companyId, t.departmentId], foreignColumns: [departments.companyId, departments.id] }),
   ],
 );

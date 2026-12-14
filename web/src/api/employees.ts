@@ -185,6 +185,7 @@ export type ContactInput = Pick<EmployeeInput, 'email' | 'phone' | 'altPhone' | 
 export interface Department {
   id: number;
   name: string;
+  sortOrder: number;
   active: boolean;
   headcount: number;
 }
@@ -193,7 +194,30 @@ export interface Designation {
   title: string;
   departmentId: number | null;
   departmentName: string | null;
+  /** group inside the department, such as "Fronter Team" */
+  team: string | null;
+  /** seniority inside the department: 1 is the most senior, 0 means not arranged */
+  sortOrder: number;
+  reportsToId: number | null;
+  reportsToTitle: string | null;
+  jobDescription: string | null;
   active: boolean;
+  headcount: number;
+}
+export interface DesignationInput {
+  title?: string;
+  departmentId?: number | null;
+  team?: string | null;
+  sortOrder?: number;
+  reportsToId?: number | null;
+  jobDescription?: string | null;
+  active?: boolean;
+}
+export interface StructureResult {
+  departmentsAdded: number;
+  departmentsRenamed: number;
+  designationsAdded: number;
+  designationsUpdated: number;
 }
 export interface Person {
   sipId: string;
@@ -239,10 +263,9 @@ export const employeesApi = {
   people: (q: { search?: string; status?: string; limit?: number }) => api<{ data: Person[] }>('/org/people', { query: q }),
   createDepartment: (name: string) => api<Department>('/org/departments', { method: 'POST', body: { name } }),
   updateDepartment: (id: number, body: { name?: string; active?: boolean }) => api<Department>(`/org/departments/${id}`, { method: 'PATCH', body }),
-  createDesignation: (title: string, departmentId: number | null) =>
-    api<Designation>('/org/designations', { method: 'POST', body: { title, departmentId } }),
-  updateDesignation: (id: number, body: { title?: string; departmentId?: number | null; active?: boolean }) =>
-    api<Designation>(`/org/designations/${id}`, { method: 'PATCH', body }),
+  createDesignation: (body: DesignationInput & { title: string }) => api<Designation>('/org/designations', { method: 'POST', body }),
+  updateDesignation: (id: number, body: DesignationInput) => api<Designation>(`/org/designations/${id}`, { method: 'PATCH', body }),
+  applyStandardStructure: () => api<StructureResult>('/org/standard-structure', { method: 'POST' }),
 };
 
 /** Query keys: everything under ['employees'] so one invalidate refreshes the module. */
