@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annualTax, computePayslip, medicalExemption, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
+import { annualTax, computePayslip, coverWithLeave, medicalExemption, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
 import { DEFAULT_SETTINGS, type PayrollSettings } from './settings.js';
 
 function structure(id: number, effectiveFrom: string, parts: Partial<EngineStructure>): EngineStructure {
@@ -289,7 +289,7 @@ describe('medical allowance', () => {
 });
 
 describe('attendance cuts', () => {
-  const on: PayrollSettings = { ...DEFAULT_SETTINGS.payroll, attendance: { enabled: true, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 } };
+  const on: PayrollSettings = { ...DEFAULT_SETTINGS.payroll, attendance: { enabled: true, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1, useLeaveFirst: true } };
   // 62,000 in a 31-day month: 2,000 a day
   const s = structure(1, '2025-01-01', { basicSalary: 62_000 });
   const cut = (r: ReturnType<typeof computePayslip>, c: string) => r.lines.find((l) => l.component === c)?.amount ?? 0;
@@ -305,7 +305,7 @@ describe('attendance cuts', () => {
     expect(cut(r, 'Absent days')).toBe(4_000);
     expect(cut(r, 'Half days')).toBe(1_000);
     expect(cut(r, 'Late arrivals')).toBe(4_000); // 7 lates = 2 cuts
-    expect(r.attendanceCut).toEqual({ absent: 2, halfDays: 1, lates: 7, days: 4.5, amount: 9_000 });
+    expect(r.attendanceCut).toEqual({ absent: 2, halfDays: 1, lates: 7, days: 4.5, amount: 9_000, leaveDays: 0 });
     expect(r.net).toBe(53_000);
     expect(r.taxable).toBe(53_000);
   });
@@ -313,6 +313,32 @@ describe('attendance cuts', () => {
   it('does not cut for one or two lates', () => {
     const r = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 0, halfDays: 0, lates: 2 } }));
     expect(r.lines.some((l) => l.section === 'C')).toBe(false);
+  });
+
+  it('uses up paid leave before it cuts pay', () => {
+    expect(coverWithLeave({ absent: 3, halfDays: 2 }, 10)).toEqual({ absent: 3, halfDays: 2, days: 4 });
+    expect(coverWithLeave({ absent: 3, halfDays: 2 }, 2)).toEqual({ absent: 2, halfDays: 0, days: 2 });
+    expect(coverWithLeave({ absent: 1, halfDays: 2 }, 1.5)).toEqual({ absent: 1, halfDays: 1, days: 1.5 });
+    expect(coverWithLeave({ absent: 3, halfDays: 0 }, 0)).toEqual({ absent: 0, halfDays: 0, days: 0 });
+
+    // 3 absent with 2 leave days left: 2 come from leave, 1 is cut
+    const r = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 3, halfDays: 0, lates: 0, leaveBalance: 2 } }));
+    expect(r.attendanceCut.leaveDays).toBe(2);
+    expect(cut(r, 'Absent days')).toBe(2_000);
+    expect(r.net).toBe(60_000);
+
+    // enough leave: nothing is cut
+    const covered = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 2, halfDays: 1, lates: 0, leaveBalance: 8 } }));
+    expect(covered.attendanceCut).toMatchObject({ leaveDays: 2.5, amount: 0 });
+    expect(covered.net).toBe(62_000);
+
+    // lates are never covered by leave
+    const late = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 0, halfDays: 0, lates: 3, leaveBalance: 8 } }));
+    expect(cut(late, 'Late arrivals')).toBe(2_000);
+
+    // the company can turn it off
+    const off = computePayslip(input({ structures: [s], settings: { ...on, attendance: { ...on.attendance, useLeaveFirst: false } }, attendance: { absent: 3, halfDays: 0, lates: 0, leaveBalance: 2 } }));
+    expect(cut(off, 'Absent days')).toBe(6_000);
   });
 
   it('never cuts more than was earned', () => {

@@ -269,6 +269,8 @@ export interface AttendanceCutRules {
   halfDayDays: number;
   latesPerCut: number;
   lateCutDays: number;
+  /** absences use up paid leave before pay is cut */
+  useLeaveFirst: boolean;
 }
 
 export interface SalaryPanel {

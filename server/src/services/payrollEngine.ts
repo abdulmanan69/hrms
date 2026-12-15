@@ -78,6 +78,20 @@ export interface EngineAttendance {
   absent: number;
   halfDays: number;
   lates: number;
+  /** paid leave days the person still has, to use before pay is cut; absent or 0 = none */
+  leaveBalance?: number;
+}
+
+/**
+ * How much of the month's absence the paid leave balance covers: absent days
+ * first, then half days (half a leave day each). Leave is used in half days.
+ */
+export function coverWithLeave(att: { absent: number; halfDays: number }, balance: number): { absent: number; halfDays: number; days: number } {
+  let left = Math.max(0, Math.floor(balance * 2) / 2);
+  const absent = Math.min(att.absent, left);
+  left -= absent;
+  const halfDays = Math.min(att.halfDays, Math.floor(left / 0.5));
+  return { absent, halfDays, days: absent + halfDays * 0.5 };
 }
 
 export interface EngineTaxYear {
@@ -132,7 +146,7 @@ export interface EngineResult {
   /** the tax-free part of the medical allowance this month */
   medicalExempt: number;
   /** days of pay cut for attendance, by reason; all zero when attendance does not cut pay */
-  attendanceCut: { absent: number; halfDays: number; lates: number; days: number; amount: number };
+  attendanceCut: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number };
   /** the yearly tax working, when that method was used */
   taxWorking: { expectedYear: number; taxForYear: number; taxSoFar: number; monthsLeft: number } | null;
   /** things a reviewer should know (no rate for part of the month, loan capped, …) */
@@ -319,13 +333,16 @@ export function computePayslip(input: EngineInput): EngineResult {
   // never more in total than was earned in A.
   const rules = settings.attendance;
   const att = input.attendance;
-  const attendanceCut = { absent: 0, halfDays: 0, lates: 0, days: 0, amount: 0 };
+  const attendanceCut = { absent: 0, halfDays: 0, lates: 0, days: 0, amount: 0, leaveDays: 0 };
   const attendanceLines: Array<{ component: string; amount: number }> = [];
   if (rules?.enabled && att && latest && daysOfMonth > 0) {
     const daily = latest.grossSalary / daysOfMonth;
+    // paid leave the person still has goes first; only what it does not cover is cut
+    const covered = rules.useLeaveFirst === false ? { absent: 0, halfDays: 0, days: 0 } : coverWithLeave(att, att.leaveBalance ?? 0);
+    attendanceCut.leaveDays = covered.days;
     const parts: Array<[keyof typeof ATTENDANCE_COMPONENTS, number, number]> = [
-      ['absent', att.absent, att.absent * rules.absentDays],
-      ['halfDays', att.halfDays, att.halfDays * rules.halfDayDays],
+      ['absent', att.absent, (att.absent - covered.absent) * rules.absentDays],
+      ['halfDays', att.halfDays, (att.halfDays - covered.halfDays) * rules.halfDayDays],
       ['lates', att.lates, rules.latesPerCut > 0 ? Math.floor(att.lates / rules.latesPerCut) * rules.lateCutDays : 0],
     ];
     let room = Math.max(0, grossA);
@@ -339,13 +356,14 @@ export function computePayslip(input: EngineInput): EngineResult {
       attendanceCut.amount += amount;
       attendanceLines.push({ component: ATTENDANCE_COMPONENTS[key], amount });
     }
-    if (attendanceCut.amount > 0) {
+    if (attendanceCut.amount > 0 || attendanceCut.leaveDays > 0) {
       const said = [
         att.absent ? `${att.absent} absent` : '',
         att.halfDays ? `${att.halfDays} half day${att.halfDays === 1 ? '' : 's'}` : '',
         att.lates ? `${att.lates} late` : '',
       ].filter(Boolean);
-      warnings.push(`Attendance: ${said.join(', ')}. ${attendanceCut.days} day${attendanceCut.days === 1 ? '' : 's'} of pay cut`);
+      const fromLeave = attendanceCut.leaveDays > 0 ? `${attendanceCut.leaveDays} day${attendanceCut.leaveDays === 1 ? '' : 's'} taken from paid leave. ` : '';
+      warnings.push(`Attendance: ${said.join(', ')}. ${fromLeave}${attendanceCut.days} day${attendanceCut.days === 1 ? '' : 's'} of pay cut`);
     }
   }
 

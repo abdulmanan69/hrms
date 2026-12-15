@@ -41,6 +41,7 @@ function sendPdf(reply: FastifyReply, filename: string, pdf: Buffer, download: b
 import {
   approveRun,
   computeAndSave,
+  returnRunLeave,
   computeRun,
   createRun,
   markRunPaid,
@@ -221,8 +222,9 @@ const settingsSchema = z
         halfDayDays: z.number().min(0).max(5),
         latesPerCut: z.number().int().min(0).max(31),
         lateCutDays: z.number().min(0).max(5),
+        useLeaveFirst: z.boolean().default(true),
       })
-      .default({ enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 }),
+      .default({ enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1, useLeaveFirst: true }),
     overtime: z
       .object({ multiplier: z.number().min(1).max(5), hoursPerDay: z.number().min(1).max(24), base: z.enum(['gross', 'basic']) })
       .default({ multiplier: 2, hoursPerDay: 8, base: 'gross' }),
@@ -425,6 +427,7 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
       if (run.status !== 'approved') throw new ConflictError(run.status === 'paid' ? 'A paid run cannot be reopened' : 'The run is already a draft');
       const removed = await tx.delete(loansAdvances).where(eq(loansAdvances.runId, id)).returning({ sipId: loansAdvances.sipId });
       for (const sipId of new Set(removed.map((r) => r.sipId))) await rebalanceLoans(tx, sipId);
+      const leaveReturned = await returnRunLeave(tx, id);
       const [after] = await tx
         .update(payrollRuns)
         .set({ status: 'draft', approvedBy: null, approvedAt: null, updatedAt: new Date() })
@@ -436,7 +439,7 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
         entityId: id,
         summary: `reopened the ${monthLabel(run.periodMonth)} payroll run`,
         before: { status: run.status },
-        after: { status: after.status, loanDeductionsRemoved: removed.length },
+        after: { status: after.status, loanDeductionsRemoved: removed.length, leaveEntriesReturned: leaveReturned },
       });
       const totals = await runTotals(tx, [id]);
       return { run: runOut(after, totals.get(id)) };

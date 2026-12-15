@@ -20,6 +20,8 @@ import { notify, writeAudit } from '../lib/audit.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { computePayslip, monthsToTaxYearEnd, taxYearStart, type EngineAttendance, type EngineResult, type EngineTaxYear } from './payrollEngine.js';
 import { buildDays } from '../routes/attendance.js';
+import { appendLedger, balancesFor } from './leaveLedger.js';
+import { leaveLedger } from '../db/schema.js';
 import { unpaidDaysByMonth } from './leaveUnpaid.js';
 import { fullName, userIdForSip, userIdsWithPermission } from './people.js';
 import { getSetting, type IncentiveSettings, type LeaveSettings, type PayrollSettings } from './settings.js';
@@ -114,6 +116,52 @@ export async function attendanceCounts(tx: DbOrTx, month: string, sipIds: string
     out.set(p.sipId, c);
   }
   return out;
+}
+
+/** Reference on the leave ledger rows a run wrote when absences used up paid leave. */
+export const runLeaveRef = (runId: number) => `payroll_run:${runId}`;
+
+/**
+ * Splits leave days over the person's paid leave types, in the order the
+ * types are listed, never taking a type below zero. Half days at a time.
+ */
+export function splitOverTypes(days: number, balances: Array<{ leaveTypeId: number; name: string; balance: number }>) {
+  const out: Array<{ leaveTypeId: number; name: string; days: number }> = [];
+  let left = days;
+  for (const b of balances) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.max(0, Math.floor(b.balance * 2) / 2));
+    if (take > 0) out.push({ leaveTypeId: b.leaveTypeId, name: b.name, days: take });
+    left -= take;
+  }
+  return out;
+}
+
+/** The person's paid leave balances, in the order the types are listed. */
+async function paidBalances(tx: DbOrTx, sipId: string) {
+  return (await balancesFor(tx, sipId)).filter((b) => b.isPaid && (b.balance ?? 0) > 0).map((b) => ({ leaveTypeId: b.leaveTypeId, name: b.name, balance: b.balance ?? 0 }));
+}
+
+/** Recomputes balance_after on one person's rows of one leave type (after rows are removed). */
+async function rebalanceLeave(tx: DbOrTx, sipId: string, leaveTypeId: number): Promise<void> {
+  const rows = await tx
+    .select()
+    .from(leaveLedger)
+    .where(and(eq(leaveLedger.sipId, sipId), eq(leaveLedger.leaveTypeId, leaveTypeId)))
+    .orderBy(asc(leaveLedger.id));
+  let bal = 0;
+  for (const r of rows) {
+    bal = Math.round((bal + r.days) * 100) / 100;
+    if (r.balanceAfter !== bal) await tx.update(leaveLedger).set({ balanceAfter: bal }).where(eq(leaveLedger.id, r.id));
+  }
+}
+
+/** Gives back the paid leave a run took for absences (when an approved run is reopened). */
+export async function returnRunLeave(tx: DbOrTx, runId: number): Promise<number> {
+  const gone = await tx.delete(leaveLedger).where(eq(leaveLedger.reference, runLeaveRef(runId))).returning({ sipId: leaveLedger.sipId, leaveTypeId: leaveLedger.leaveTypeId });
+  const pairs = new Map(gone.map((g) => [`${g.sipId}:${g.leaveTypeId}`, g]));
+  for (const g of pairs.values()) await rebalanceLeave(tx, g.sipId, g.leaveTypeId);
+  return gone.length;
 }
 
 /**
@@ -219,6 +267,8 @@ export interface PayslipSnapshot {
   taxWorking?: EngineResult['taxWorking'];
   /** attendance this month and the days of pay it cost, when the company cuts pay for it */
   attendance?: EngineResult['attendanceCut'];
+  /** paid leave the absences use up, by leave type; taken from the balance when the run is approved */
+  leaveUsed?: Array<{ leaveTypeId: number; name: string; days: number }>;
 }
 
 type Run = typeof payrollRuns.$inferSelect;
@@ -255,6 +305,9 @@ export async function computeAndSave(
   const counts = saleCounts ?? (await salesCounts(tx, run.periodMonth, [sipId])).get(sipId);
   const att = ctx.payroll.attendance?.enabled ? (attendance ?? (await attendanceCounts(tx, run.periodMonth, [sipId])).get(sipId) ?? null) : null;
   const taxYear = ctx.payroll.taxMethod === 'monthly' ? null : await taxYearSoFar(tx, run.periodMonth, sipId);
+  // absences use up paid leave first: the engine needs to know how much is left
+  const leaveLeft = att && ctx.payroll.attendance.useLeaveFirst !== false && (att.absent > 0 || att.halfDays > 0) ? await paidBalances(tx, sipId) : [];
+  if (att) att.leaveBalance = leaveLeft.reduce((n, b) => n + Math.floor(b.balance * 2) / 2, 0);
 
   const [existing] = await tx.select().from(payslips).where(and(eq(payslips.runId, run.id), eq(payslips.sipId, sipId)));
   const manual = existing
@@ -306,6 +359,7 @@ export async function computeAndSave(
     medicalExempt: result.medicalExempt,
     taxWorking: result.taxWorking,
     ...(att ? { attendance: result.attendanceCut } : {}),
+    ...(result.attendanceCut.leaveDays > 0 ? { leaveUsed: splitOverTypes(result.attendanceCut.leaveDays, leaveLeft) } : {}),
     ...(counts && (counts.closer || counts.fronter)
       ? {
           sales: {
@@ -566,6 +620,23 @@ export async function approveRun(tx: DbOrTx, runId: number, actor: PayrollActor)
       createdBy: actor.userId,
     });
   }
+  // absences that used up paid leave: take the days from the balance now
+  let leaveRows = 0;
+  for (const slip of slips) {
+    for (const u of (slip.snapshot as PayslipSnapshot).leaveUsed ?? []) {
+      const row = await appendLedger(tx, {
+        sipId: slip.sipId,
+        leaveTypeId: u.leaveTypeId,
+        entryType: 'adjustment',
+        days: -u.days,
+        entryDate: end,
+        reference: runLeaveRef(runId),
+        note: `Absent in ${label} with no leave applied: taken from ${u.name} leave by payroll`,
+        createdBy: actor.userId,
+      });
+      if (row) leaveRows++;
+    }
+  }
   const [after] = await tx
     .update(payrollRuns)
     .set({ status: 'approved', approvedBy: actor.userId, approvedAt: new Date(), updatedAt: new Date() })
@@ -577,7 +648,7 @@ export async function approveRun(tx: DbOrTx, runId: number, actor: PayrollActor)
     entityId: runId,
     summary: `approved the ${label} payroll run`,
     before: { status: run.status },
-    after: { status: after.status, payslips: slips.length, loanDeductions: loans.length },
+    after: { status: after.status, payslips: slips.length, loanDeductions: loans.length, leaveEntries: leaveRows },
   });
   const totals = await runTotals(tx, [runId]);
   return { run: runOut(after, totals.get(runId)) };

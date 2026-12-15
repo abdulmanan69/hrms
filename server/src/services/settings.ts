@@ -59,6 +59,11 @@ export interface AttendanceCutRules {
   /** this many late arrivals in the month cost `lateCutDays` of pay; 0 = lates are not cut */
   latesPerCut: number;
   lateCutDays: number;
+  /**
+   * An absent day or half day with no leave applied first uses up the
+   * person's paid leave; pay is cut only once that is finished.
+   */
+  useLeaveFirst: boolean;
 }
 
 export interface LeaveSettings {
@@ -113,7 +118,7 @@ export const DEFAULT_SETTINGS = {
     taxMethod: 'yearly',
     medicalExemptPercentOfBasic: 10,
     // off until HR has checked the attendance sheet is right for everyone
-    attendance: { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 },
+    attendance: { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1, useLeaveFirst: true },
     overtime: { multiplier: 2, hoursPerDay: 8, base: 'gross' },
   } satisfies PayrollSettings as PayrollSettings,
   leave: { weekendDays: [0, 6], holidays: [] } satisfies LeaveSettings as LeaveSettings,

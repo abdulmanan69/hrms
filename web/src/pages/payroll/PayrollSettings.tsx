@@ -26,7 +26,8 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
   const [slabs, setSlabs] = useState<SlabDraft[]>([]);
   const [taxMethod, setTaxMethod] = useState(rules.taxMethod ?? 'yearly');
   const [medical, setMedical] = useState(String(rules.medicalExemptPercentOfBasic ?? 10));
-  const a0 = rules.attendance ?? { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 };
+  const a0 = rules.attendance ?? { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1, useLeaveFirst: true };
+  const [leaveFirst, setLeaveFirst] = useState(a0.useLeaveFirst ?? true);
   const [cutOn, setCutOn] = useState(a0.enabled);
   const [absentDays, setAbsentDays] = useState(String(a0.absentDays));
   const [halfDayDays, setHalfDayDays] = useState(String(a0.halfDayDays));
@@ -65,6 +66,7 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
           halfDayDays: Number(halfDayDays || 0),
           latesPerCut: Math.round(Number(latesPerCut || 0)),
           lateCutDays: Number(lateCutDays || 0),
+          useLeaveFirst: leaveFirst,
         },
         overtime: { multiplier: Number(otTimes || 2), hoursPerDay: Number(otHours || 8), base: otBase },
       }),
@@ -236,6 +238,24 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
             <Field label="Each late cut is, days of pay">
               <input className="input num text-right" inputMode="decimal" disabled={!cutOn} value={lateCutDays} onChange={decimal(setLateCutDays)} />
             </Field>
+          </div>
+          <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
+            <div className="min-w-0">
+              <p className="text-sm text-ink">Use paid leave first</p>
+              <p className="text-xs text-ink-3">
+                {leaveFirst
+                  ? 'An absent day or half day with no leave applied is taken from the person’s paid leave. Pay is cut only when their leave is finished. Late arrivals are always cut'
+                  : 'Every absent day and half day with no leave applied is cut, whatever paid leave the person has left'}
+              </p>
+            </div>
+            <Segmented
+              value={leaveFirst ? 'on' : 'off'}
+              onChange={(v) => cutOn && setLeaveFirst(v === 'on')}
+              options={[
+                { value: 'on', label: 'Leave first' },
+                { value: 'off', label: 'Cut straight away' },
+              ]}
+            />
           </div>
           {cutOn && (
             <p className="border-t border-line px-5 py-3 text-xs text-ink-3">
