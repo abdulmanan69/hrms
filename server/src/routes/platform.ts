@@ -16,6 +16,7 @@ import { setupCompany } from '../services/companySetup.js';
 import { loadDemoIntoCompany } from '../db/seedDemo.js';
 import { demoCounts, removeDemoFromCompany } from '../services/demoCleanup.js';
 import { getSetting, setSetting } from '../services/settings.js';
+import { companyDeleteCounts, deleteCompany } from '../services/companyDelete.js';
 
 function requireSuperAdmin(req: FastifyRequest): void {
   if (!req.auth?.isSuperAdmin) throw new ForbiddenError('Only a super admin can manage companies');
@@ -122,6 +123,27 @@ export async function platformRoutes(app: FastifyInstance): Promise<void> {
     requireSuperAdmin(req);
     const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
     return removeDemoFromCompany(id, { userId: req.auth.userId, ip: req.ip });
+  });
+
+  /** What deleting the company would take away. Changes nothing. */
+  app.get('/companies/:id/delete', opts, async (req) => {
+    requireSuperAdmin(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    return companyDeleteCounts(id);
+  });
+
+  /**
+   * Deletes a company with everything in it. The caller must send the
+   * company's code as `confirm`. Never the caller's own company, and never
+   * one that holds a super admin. Cannot be undone.
+   */
+  app.delete('/companies/:id', opts, async (req) => {
+    requireSuperAdmin(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    const { confirm } = z.object({ confirm: z.string().trim().min(1) }).parse(req.body);
+    const gone = await deleteCompany(id, confirm, { homeCompanyId: req.auth.homeCompanyId });
+    req.log.info({ company: gone.slug, by: req.auth.userId, removed: gone.removed }, 'company deleted');
+    return gone;
   });
 
   app.patch('/companies/:id', opts, async (req) => {
