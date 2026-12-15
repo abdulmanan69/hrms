@@ -273,6 +273,8 @@ export interface AttendanceCutRules {
   lateCutDays: number;
   /** absences use up paid leave before pay is cut */
   useLeaveFirst: boolean;
+  /** most paid leave a month's absences may use; null = no limit */
+  leaveDaysPerMonth?: number | null;
 }
 
 export interface SalaryPanel {

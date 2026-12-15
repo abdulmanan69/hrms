@@ -64,6 +64,11 @@ export interface AttendanceCutRules {
    * person's paid leave; pay is cut only once that is finished.
    */
   useLeaveFirst: boolean;
+  /**
+   * The most paid leave one month's absences may use (e.g. 2 days a month);
+   * the rest of the absence is cut. Empty = as much as the person has left.
+   */
+  leaveDaysPerMonth?: number | null;
 }
 
 export interface LeaveSettings {

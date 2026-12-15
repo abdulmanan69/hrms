@@ -337,8 +337,9 @@ export function computePayslip(input: EngineInput): EngineResult {
   const attendanceLines: Array<{ component: string; amount: number }> = [];
   if (rules?.enabled && att && latest && daysOfMonth > 0) {
     const daily = latest.grossSalary / daysOfMonth;
-    // paid leave the person still has goes first; only what it does not cover is cut
-    const covered = rules.useLeaveFirst === false ? { absent: 0, halfDays: 0, days: 0 } : coverWithLeave(att, att.leaveBalance ?? 0);
+    // paid leave the person still has goes first, up to the month's limit when
+    // one is set; only what it does not cover is cut
+    const covered = rules.useLeaveFirst === false ? { absent: 0, halfDays: 0, days: 0 } : coverWithLeave(att, Math.min(att.leaveBalance ?? 0, rules.leaveDaysPerMonth ?? Infinity));
     attendanceCut.leaveDays = covered.days;
     const parts: Array<[keyof typeof ATTENDANCE_COMPONENTS, number, number]> = [
       ['absent', att.absent, (att.absent - covered.absent) * rules.absentDays],

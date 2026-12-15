@@ -356,3 +356,11 @@ describe('overtime', () => {
     expect(overtimePay(0, 62_000, 31, { multiplier: 2, hoursPerDay: 8, base: 'gross' })).toBe(0);
   });
 });
+
+describe('a monthly limit on paid leave for absences', () => {
+  it('covers absences up to the limit and cuts the rest', () => {
+    // 6 absent and 1 half day, plenty of leave, 2 days a month allowed
+    const covered = coverWithLeave({ absent: 6, halfDays: 1 }, Math.min(20, 2));
+    expect(covered).toEqual({ absent: 2, halfDays: 0, days: 2 });
+  });
+});

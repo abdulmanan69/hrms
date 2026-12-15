@@ -28,6 +28,7 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
   const [medical, setMedical] = useState(String(rules.medicalExemptPercentOfBasic ?? 10));
   const a0 = rules.attendance ?? { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1, useLeaveFirst: true };
   const [leaveFirst, setLeaveFirst] = useState(a0.useLeaveFirst ?? true);
+  const [leaveCap, setLeaveCap] = useState(a0.leaveDaysPerMonth == null ? '' : String(a0.leaveDaysPerMonth));
   const [cutOn, setCutOn] = useState(a0.enabled);
   const [absentDays, setAbsentDays] = useState(String(a0.absentDays));
   const [halfDayDays, setHalfDayDays] = useState(String(a0.halfDayDays));
@@ -67,6 +68,7 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
           latesPerCut: Math.round(Number(latesPerCut || 0)),
           lateCutDays: Number(lateCutDays || 0),
           useLeaveFirst: leaveFirst,
+          leaveDaysPerMonth: leaveCap === '' ? null : Math.round(Number(leaveCap) * 2) / 2,
         },
         overtime: { multiplier: Number(otTimes || 2), hoursPerDay: Number(otHours || 8), base: otBase },
       }),
@@ -257,6 +259,19 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
               ]}
             />
           </div>
+          {leaveFirst && (
+            <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
+              <div className="min-w-0">
+                <p className="text-sm text-ink">Paid leave days a month</p>
+                <p className="text-xs text-ink-3">
+                  {leaveCap === ''
+                    ? 'No limit: absences use paid leave until the person has none left'
+                    : `Absences use at most ${leaveCap} paid leave ${leaveCap === '1' ? 'day' : 'days'} in a month. Every absent day beyond that is cut from pay`}
+                </p>
+              </div>
+              <input className="input num w-24 text-right" inputMode="decimal" placeholder="No limit" disabled={!cutOn} value={leaveCap} onChange={decimal(setLeaveCap)} aria-label="Paid leave days a month" />
+            </div>
+          )}
           {cutOn && (
             <p className="border-t border-line px-5 py-3 text-xs text-ink-3">
               Before the first run with this on, open Attendance and check the month: a day wrongly shown absent or late will cut pay. Lateness is

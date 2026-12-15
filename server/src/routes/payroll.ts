@@ -225,6 +225,7 @@ const settingsSchema = z
         latesPerCut: z.number().int().min(0).max(31),
         lateCutDays: z.number().min(0).max(5),
         useLeaveFirst: z.boolean().default(true),
+        leaveDaysPerMonth: z.number().min(0).max(31).multipleOf(0.5).nullish(),
       })
       .default({ enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1, useLeaveFirst: true }),
     overtime: z
