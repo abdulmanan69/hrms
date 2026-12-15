@@ -2,7 +2,7 @@
  * Database side of payroll: loads what the engine needs for one employee and
  * month, runs it, and stores the payslip with its lines and snapshot.
  */
-import { and, asc, desc, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { config } from '../config.js';
 import {
@@ -18,7 +18,8 @@ import {
 import { daysInMonth, monthBounds, workingDaysBetween } from '../lib/dates.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
-import { computePayslip, type EngineResult } from './payrollEngine.js';
+import { computePayslip, monthsToTaxYearEnd, taxYearStart, type EngineAttendance, type EngineResult, type EngineTaxYear } from './payrollEngine.js';
+import { buildDays } from '../routes/attendance.js';
 import { unpaidDaysByMonth } from './leaveUnpaid.js';
 import { fullName, userIdForSip, userIdsWithPermission } from './people.js';
 import { getSetting, type IncentiveSettings, type LeaveSettings, type PayrollSettings } from './settings.js';
@@ -76,6 +77,69 @@ export async function rebalanceLoans(tx: DbOrTx, sipId: string): Promise<void> {
     bal += r.amount;
     if (r.balanceAfter !== bal) await tx.update(loansAdvances).set({ balanceAfter: bal }).where(eq(loansAdvances.id, r.id));
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Attendance and the tax year                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Absent days, half days and late arrivals in a month, per person, read from
+ * the attendance sheet exactly as HR sees it (days set by hand included).
+ * Days after a leaver's last working day are not counted.
+ */
+export async function attendanceCounts(tx: DbOrTx, month: string, sipIds: string[]): Promise<Map<string, EngineAttendance>> {
+  const out = new Map<string, EngineAttendance>();
+  if (!sipIds.length) return out;
+  const { start, end } = monthBounds(month);
+  const people = await tx
+    .select({ sipId: employees.sipId, dateOfJoining: employees.dateOfJoining, status: employees.status, deactivatedAt: employees.deactivatedAt })
+    .from(employees)
+    .where(inArray(employees.sipId, sipIds));
+  const days = await buildDays(
+    tx,
+    people.map((p) => ({ sipId: p.sipId, name: '', department: null, dateOfJoining: p.dateOfJoining })),
+    start,
+    end,
+  );
+  for (const p of people) {
+    const last = p.status === 'inactive' && p.deactivatedAt ? new Intl.DateTimeFormat('en-CA', { timeZone: config.TZ_BUSINESS }).format(p.deactivatedAt) : null;
+    const c: EngineAttendance = { absent: 0, halfDays: 0, lates: 0 };
+    for (const d of days.get(p.sipId) ?? []) {
+      if (d.day < p.dateOfJoining || (last && d.day > last)) continue;
+      if (d.status === 'absent') c.absent++;
+      else if (d.status === 'half_day') c.halfDays++;
+      else if (d.status === 'late') c.lates++;
+    }
+    out.set(p.sipId, c);
+  }
+  return out;
+}
+
+/**
+ * Taxable pay and tax on the person's earlier payslips of this tax year
+ * (July to June), from runs already approved or paid.
+ */
+export async function taxYearSoFar(tx: DbOrTx, month: string, sipId: string): Promise<EngineTaxYear> {
+  const rows = await tx
+    .select({
+      id: payslips.id,
+      grossA: payslips.grossA,
+      totalB: payslips.totalAdditionsB,
+      snapshot: payslips.snapshot,
+      tax: sql<number>`coalesce((select sum(l.amount) from payslip_lines l where l.payslip_id = "payslips"."id" and l.component = 'Withholding tax' and l.is_manual = false), 0)::int`,
+    })
+    .from(payslips)
+    .innerJoin(payrollRuns, eq(payslips.runId, payrollRuns.id))
+    .where(and(eq(payslips.sipId, sipId), ne(payrollRuns.status, 'draft'), gte(payrollRuns.periodMonth, taxYearStart(month)), lt(payrollRuns.periodMonth, month)));
+  let taxableSoFar = 0;
+  let taxSoFar = 0;
+  for (const r of rows) {
+    // payslips from before tax was worked on a stored figure were taxed on A + B
+    taxableSoFar += (r.snapshot as PayslipSnapshot).taxable ?? r.grossA + r.totalB;
+    taxSoFar += r.tax;
+  }
+  return { taxableSoFar, taxSoFar, monthsLeft: monthsToTaxYearEnd(month) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,6 +212,13 @@ export interface PayslipSnapshot {
   warnings: string[];
   /** confirmed sales this month and the incentive they earned, when any */
   sales?: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number };
+  /** pay that tax was worked on this month */
+  taxable?: number;
+  medicalExempt?: number;
+  /** the yearly tax working, when that method was used */
+  taxWorking?: EngineResult['taxWorking'];
+  /** attendance this month and the days of pay it cost, when the company cuts pay for it */
+  attendance?: EngineResult['attendanceCut'];
 }
 
 type Run = typeof payrollRuns.$inferSelect;
@@ -162,6 +233,8 @@ export async function computeAndSave(
   unpaidDays?: number,
   /** confirmed sales this month by role; looked up when omitted */
   saleCounts?: RoleCounts,
+  /** the month's attendance; looked up when omitted and the company cuts pay for it */
+  attendance?: EngineAttendance,
 ): Promise<{ payslipId: number; result: EngineResult }> {
   const { end } = monthBounds(run.periodMonth);
   const [emp] = await tx
@@ -180,6 +253,8 @@ export async function computeAndSave(
   const unpaid = unpaidDays ?? (await unpaidDaysByMonth(tx, run.periodMonth, [sipId])).get(sipId) ?? 0;
   const loan = await loanPosition(tx, sipId);
   const counts = saleCounts ?? (await salesCounts(tx, run.periodMonth, [sipId])).get(sipId);
+  const att = ctx.payroll.attendance?.enabled ? (attendance ?? (await attendanceCounts(tx, run.periodMonth, [sipId])).get(sipId) ?? null) : null;
+  const taxYear = ctx.payroll.taxMethod === 'monthly' ? null : await taxYearSoFar(tx, run.periodMonth, sipId);
 
   const [existing] = await tx.select().from(payslips).where(and(eq(payslips.runId, run.id), eq(payslips.sipId, sipId)));
   const manual = existing
@@ -207,6 +282,8 @@ export async function computeAndSave(
     loan,
     manualLines: manual.map((l) => ({ section: l.section as 'B' | 'C', component: l.component, amount: l.amount })),
     autoAdditions: incentiveAdditions(counts, ctx.incentives),
+    attendance: att,
+    taxYear,
   });
   const earned = incentiveOf(counts, ctx.incentives);
 
@@ -225,6 +302,10 @@ export async function computeAndSave(
     daysOfMonth: result.daysOfMonth,
     periods: result.periods,
     warnings: result.warnings,
+    taxable: result.taxable,
+    medicalExempt: result.medicalExempt,
+    taxWorking: result.taxWorking,
+    ...(att ? { attendance: result.attendanceCut } : {}),
     ...(counts && (counts.closer || counts.fronter)
       ? {
           sales: {
@@ -278,8 +359,9 @@ export async function computeRun(
   const negative: Array<{ sipId: string; name: string; net: number }> = [];
   const unpaid = sipIds.length ? await unpaidDaysByMonth(tx, run.periodMonth, sipIds) : new Map<string, number>();
   const sold = await salesCounts(tx, run.periodMonth, sipIds);
+  const seen = ctx.payroll.attendance?.enabled ? await attendanceCounts(tx, run.periodMonth, sipIds) : new Map<string, EngineAttendance>();
   for (const sipId of sipIds) {
-    const { result } = await computeAndSave(tx, run, sipId, ctx, unpaid.get(sipId) ?? 0, sold.get(sipId) ?? { closer: 0, fronter: 0 });
+    const { result } = await computeAndSave(tx, run, sipId, ctx, unpaid.get(sipId) ?? 0, sold.get(sipId) ?? { closer: 0, fronter: 0 }, seen.get(sipId));
     if (result.net < 0) negative.push({ sipId, name: '', net: result.net });
   }
   const stale = await tx
@@ -458,7 +540,7 @@ export async function approveRun(tx: DbOrTx, runId: number, actor: PayrollActor)
   // freezes the figures someone actually reviewed.
   const stale = await draftIsStale(tx, run, slips);
   if (stale) {
-    throw new ConflictError(`Salary, leave, loan or sales records changed since the ${label} run was computed (${stale}). Recompute, review, then approve`);
+    throw new ConflictError(`Salary, leave, loan, sales or attendance records changed since the ${label} run was computed (${stale}). Recompute, review, then approve`);
   }
   const loans = await tx
     .select({ amount: payslipLines.amount, sipId: payslips.sipId, snapshot: payslips.snapshot })

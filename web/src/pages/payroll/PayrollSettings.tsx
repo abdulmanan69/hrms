@@ -24,6 +24,15 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
   const [eobi, setEobi] = useState(String(rules.eobiEmployeeAmount));
   const [basis, setBasis] = useState(rules.prorationBasis);
   const [slabs, setSlabs] = useState<SlabDraft[]>([]);
+  const [taxMethod, setTaxMethod] = useState(rules.taxMethod ?? 'yearly');
+  const [medical, setMedical] = useState(String(rules.medicalExemptPercentOfBasic ?? 10));
+  const a0 = rules.attendance ?? { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 };
+  const [cutOn, setCutOn] = useState(a0.enabled);
+  const [absentDays, setAbsentDays] = useState(String(a0.absentDays));
+  const [halfDayDays, setHalfDayDays] = useState(String(a0.halfDayDays));
+  const [latesPerCut, setLatesPerCut] = useState(String(a0.latesPerCut));
+  const [lateCutDays, setLateCutDays] = useState(String(a0.lateCutDays));
+  const decimal = (set: (v: string) => void) => (e: { target: { value: string } }) => set(e.target.value.replace(/[^\d.]/g, ''));
 
   useEffect(() => {
     setSlabs(rules.whtSlabs.map((s) => ({ to: s.to === null ? '' : String(s.to), fixed: String(s.fixed), rate: String(s.rate) })));
@@ -39,7 +48,21 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
 
   const save = useMutation({
     mutationFn: () =>
-      payrollApi.saveRules({ pfPercentOfBasic: Number(pf), eobiEmployeeAmount: Number(eobi || 0), prorationBasis: basis, whtSlabs: built }),
+      payrollApi.saveRules({
+        pfPercentOfBasic: Number(pf),
+        eobiEmployeeAmount: Number(eobi || 0),
+        prorationBasis: basis,
+        whtSlabs: built,
+        taxMethod,
+        medicalExemptPercentOfBasic: Number(medical || 0),
+        attendance: {
+          enabled: cutOn,
+          absentDays: Number(absentDays || 0),
+          halfDayDays: Number(halfDayDays || 0),
+          latesPerCut: Math.round(Number(latesPerCut || 0)),
+          lateCutDays: Number(lateCutDays || 0),
+        },
+      }),
     onSuccess: () => {
       toast('Payroll rules saved');
       void qc.invalidateQueries({ queryKey: ['payroll'] });
@@ -68,7 +91,9 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
           <div className="card-head">
             <div>
               <p className="card-title">Withholding tax slabs</p>
-              <p className="text-xs text-ink-3">Annual taxable pay in PKR. Monthly tax = tax on (A + B) × 12, divided by 12</p>
+              <p className="text-xs text-ink-3">
+                Annual taxable pay in PKR, for the tax year July to June. Check them against the Finance Act each July
+              </p>
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -106,6 +131,27 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="grid gap-4 border-t border-line px-5 py-4 sm:grid-cols-2">
+            <div>
+              <span className="mb-1.5 block text-sm text-ink-2">How the monthly tax is worked out</span>
+              <Segmented
+                value={taxMethod}
+                onChange={setTaxMethod}
+                options={[
+                  { value: 'yearly', label: 'Whole tax year' },
+                  { value: 'monthly', label: 'Each month alone' },
+                ]}
+              />
+              <p className="mt-1.5 text-xs text-ink-3">
+                {taxMethod === 'yearly'
+                  ? 'Tax on what the person will earn from July to June, less tax already cut, spread over the months left. A bonus month is not over-taxed'
+                  : 'Tax on this month × 12, divided by 12. A bonus month is taxed as if every month were that high'}
+              </p>
+            </div>
+            <Field label="Medical allowance tax free, % of basic" hint="The law allows 10%. Set 0 to tax the whole allowance">
+              <input className="input num text-right" inputMode="decimal" value={medical} onChange={decimal(setMedical)} />
+            </Field>
           </div>
           <div className="border-t border-line px-5 py-3">
             <button
@@ -152,6 +198,46 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
             </div>
             <FormError message={save.error?.message} />
           </div>
+        </div>
+
+        <div className="card xl:col-span-3">
+          <div className="card-head">
+            <div>
+              <p className="card-title">Pay cut for attendance</p>
+              <p className="text-xs text-ink-3">
+                Worked out from the attendance sheet on every draft run. One day of pay = monthly gross ÷ days of the month. Approved leave and days
+                off are never cut
+              </p>
+            </div>
+            <Segmented
+              value={cutOn ? 'on' : 'off'}
+              onChange={(v) => setCutOn(v === 'on')}
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'on', label: 'On' },
+              ]}
+            />
+          </div>
+          <div className={`grid gap-4 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-4 ${cutOn ? '' : 'opacity-60'}`}>
+            <Field label="One absent day cuts, days of pay" hint="1 = the day is not paid">
+              <input className="input num text-right" inputMode="decimal" disabled={!cutOn} value={absentDays} onChange={decimal(setAbsentDays)} />
+            </Field>
+            <Field label="One half day cuts, days of pay">
+              <input className="input num text-right" inputMode="decimal" disabled={!cutOn} value={halfDayDays} onChange={decimal(setHalfDayDays)} />
+            </Field>
+            <Field label="Late arrivals that make one cut" hint="3 = every third late in the month. 0 = lates are not cut">
+              <input className="input num text-right" inputMode="numeric" disabled={!cutOn} value={latesPerCut} onChange={(e) => setLatesPerCut(e.target.value.replace(/\D/g, ''))} />
+            </Field>
+            <Field label="Each late cut is, days of pay">
+              <input className="input num text-right" inputMode="decimal" disabled={!cutOn} value={lateCutDays} onChange={decimal(setLateCutDays)} />
+            </Field>
+          </div>
+          {cutOn && (
+            <p className="border-t border-line px-5 py-3 text-xs text-ink-3">
+              Before the first run with this on, open Attendance and check the month: a day wrongly shown absent or late will cut pay. Lateness is
+              only judged when a shift start time is set in the attendance rules.
+            </p>
+          )}
         </div>
       </div>
     </div>

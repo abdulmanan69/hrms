@@ -212,6 +212,17 @@ const settingsSchema = z
       .min(1)
       .max(20),
     prorationBasis: z.enum(['calendar', 'working']),
+    taxMethod: z.enum(['yearly', 'monthly']).default('yearly'),
+    medicalExemptPercentOfBasic: z.number().min(0).max(100).default(10),
+    attendance: z
+      .object({
+        enabled: z.boolean(),
+        absentDays: z.number().min(0).max(5),
+        halfDayDays: z.number().min(0).max(5),
+        latesPerCut: z.number().int().min(0).max(31),
+        lateCutDays: z.number().min(0).max(5),
+      })
+      .default({ enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 }),
   })
   .superRefine((s, ctx) => {
     const slabs = s.whtSlabs;

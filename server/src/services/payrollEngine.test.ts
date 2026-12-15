@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annualTax, computePayslip, type EngineInput, type EngineStructure } from './payrollEngine.js';
+import { annualTax, computePayslip, medicalExemption, monthsToTaxYearEnd, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
 import { DEFAULT_SETTINGS, type PayrollSettings } from './settings.js';
 
 function structure(id: number, effectiveFrom: string, parts: Partial<EngineStructure>): EngineStructure {
@@ -219,5 +219,105 @@ describe('payroll engine', () => {
     expect(annualTax(600_000, DEFAULT_SETTINGS.payroll.whtSlabs)).toBe(0);
     expect(annualTax(1_200_000, DEFAULT_SETTINGS.payroll.whtSlabs)).toBe(6_000);
     expect(annualTax(2_200_000, DEFAULT_SETTINGS.payroll.whtSlabs)).toBe(116_000);
+  });
+});
+
+describe('tax on the yearly method', () => {
+  const slabs = DEFAULT_SETTINGS.payroll.whtSlabs;
+  const wht = (r: ReturnType<typeof computePayslip>) => r.lines.find((l) => l.component === 'Withholding tax')?.amount ?? 0;
+  const noMedical: PayrollSettings = { ...DEFAULT_SETTINGS.payroll, medicalExemptPercentOfBasic: 0 };
+  // 150,000 a month = 1,800,000 a year: tax 6,000 + 11% of 600,000 = 72,000, so 6,000 a month
+  const s150 = structure(1, '2025-01-01', { basicSalary: 150_000, whtApplicable: true });
+
+  it('knows the tax year runs July to June', () => {
+    expect(taxYearStart('2026-12')).toBe('2026-07');
+    expect(taxYearStart('2027-03')).toBe('2026-07');
+    expect(taxYearStart('2026-07')).toBe('2026-07');
+    expect(monthsToTaxYearEnd('2026-07')).toBe(11);
+    expect(monthsToTaxYearEnd('2026-12')).toBe(6);
+    expect(monthsToTaxYearEnd('2027-06')).toBe(0);
+  });
+
+  it('gives the same monthly tax as before for a steady salary', () => {
+    const july = computePayslip(input({ month: '2026-07', structures: [s150], settings: noMedical }));
+    expect(wht(july)).toBe(6_000);
+    const december = computePayslip(
+      input({ month: '2026-12', structures: [s150], settings: noMedical, taxYear: { taxableSoFar: 750_000, taxSoFar: 30_000, monthsLeft: 6 } }),
+    );
+    expect(wht(december)).toBe(6_000);
+  });
+
+  it('spreads the tax on a bonus over the rest of the year instead of taxing the month as if it repeated', () => {
+    const bonus = { section: 'B' as const, component: 'Bonus', amount: 150_000 };
+    const taxYear = { taxableSoFar: 750_000, taxSoFar: 30_000, monthsLeft: 6 };
+    const yearly = computePayslip(input({ month: '2026-12', structures: [s150], settings: noMedical, manualLines: [bonus], taxYear }));
+    // the year becomes 1,950,000: tax 88,500, less 30,000 cut, over 7 months
+    expect(wht(yearly)).toBe(Math.round((88_500 - 30_000) / 7));
+    const monthly = computePayslip(input({ month: '2026-12', structures: [s150], settings: { ...noMedical, taxMethod: 'monthly' }, manualLines: [bonus] }));
+    expect(wht(monthly)).toBe(Math.round(annualTax(3_600_000, slabs) / 12));
+    expect(wht(yearly)).toBeLessThan(wht(monthly));
+  });
+
+  it('never goes below zero when more was already cut than the year owes', () => {
+    const y = yearlyWht({ taxableSoFar: 750_000, taxSoFar: 30_000, taxableNow: 150_000, regularMonthly: 150_000, monthsLeft: 0 }, slabs);
+    expect(y.expectedYear).toBe(900_000);
+    expect(y.tax).toBe(0); // 900,000 a year owes 3,000; 30,000 was already cut
+  });
+
+  it('counts a mid-year joiner from the month they joined', () => {
+    // joins in January at 150,000: six months = 900,000 a year, tax 3,000, so 500 a month
+    const r = computePayslip(input({ month: '2027-01', dateOfJoining: '2027-01-01', structures: [structure(1, '2027-01-01', { basicSalary: 150_000, whtApplicable: true })], settings: noMedical }));
+    expect(wht(r)).toBe(500);
+  });
+});
+
+describe('medical allowance', () => {
+  it('is tax free up to 10% of basic', () => {
+    expect(medicalExemption(15_000, 90_000, 10)).toBe(9_000);
+    expect(medicalExemption(5_000, 90_000, 10)).toBe(5_000);
+    expect(medicalExemption(15_000, 90_000, 0)).toBe(0);
+  });
+
+  it('lowers the pay that tax is worked on', () => {
+    const s = structure(1, '2025-01-01', { basicSalary: 90_000, houseRent: 45_000, medicalAllowance: 15_000, whtApplicable: true });
+    const r = computePayslip(input({ structures: [s] }));
+    expect(r.medicalExempt).toBe(9_000);
+    expect(r.taxable).toBe(141_000);
+    // 141,000 × 12 = 1,692,000: 6,000 + 11% of 492,000 = 60,120 a year
+    expect(r.lines.find((l) => l.component === 'Withholding tax')?.amount).toBe(5_010);
+  });
+});
+
+describe('attendance cuts', () => {
+  const on: PayrollSettings = { ...DEFAULT_SETTINGS.payroll, attendance: { enabled: true, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 } };
+  // 62,000 in a 31-day month: 2,000 a day
+  const s = structure(1, '2025-01-01', { basicSalary: 62_000 });
+  const cut = (r: ReturnType<typeof computePayslip>, c: string) => r.lines.find((l) => l.component === c)?.amount ?? 0;
+
+  it('does nothing while the rule is off', () => {
+    const r = computePayslip(input({ structures: [s], attendance: { absent: 3, halfDays: 2, lates: 9 } }));
+    expect(r.attendanceCut.amount).toBe(0);
+    expect(r.net).toBe(62_000);
+  });
+
+  it('cuts a day for an absence, half for a half day, and a day for every three lates', () => {
+    const r = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 2, halfDays: 1, lates: 7 } }));
+    expect(cut(r, 'Absent days')).toBe(4_000);
+    expect(cut(r, 'Half days')).toBe(1_000);
+    expect(cut(r, 'Late arrivals')).toBe(4_000); // 7 lates = 2 cuts
+    expect(r.attendanceCut).toEqual({ absent: 2, halfDays: 1, lates: 7, days: 4.5, amount: 9_000 });
+    expect(r.net).toBe(53_000);
+    expect(r.taxable).toBe(53_000);
+  });
+
+  it('does not cut for one or two lates', () => {
+    const r = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 0, halfDays: 0, lates: 2 } }));
+    expect(r.lines.some((l) => l.section === 'C')).toBe(false);
+  });
+
+  it('never cuts more than was earned', () => {
+    const r = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 40, halfDays: 0, lates: 0 } }));
+    expect(cut(r, 'Absent days')).toBe(62_000);
+    expect(r.net).toBe(0);
   });
 });

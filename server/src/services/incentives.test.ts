@@ -48,6 +48,8 @@ describe('sales incentive', () => {
       holidays: [],
       loan: null,
       manualLines: [],
+      // July to October already paid at 60,000 with 100 of tax a month
+      taxYear: { taxableSoFar: 240_000, taxSoFar: 400, monthsLeft: 7 },
     };
     const without = computePayslip(base);
     const withSales = computePayslip({ ...base, autoAdditions: [{ component: 'Sales incentive', amount: 6000 }] });

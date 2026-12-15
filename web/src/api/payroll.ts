@@ -256,7 +256,18 @@ export interface PayrollRules {
   eobiEmployeeAmount: number;
   whtSlabs: WhtSlab[];
   prorationBasis: 'calendar' | 'working';
+  /** yearly = July to June as a whole; monthly = each month alone */
+  taxMethod: 'yearly' | 'monthly';
+  medicalExemptPercentOfBasic: number;
+  attendance: AttendanceCutRules;
   weekendDays?: number[];
+}
+export interface AttendanceCutRules {
+  enabled: boolean;
+  absentDays: number;
+  halfDayDays: number;
+  latesPerCut: number;
+  lateCutDays: number;
 }
 
 export interface SalaryPanel {

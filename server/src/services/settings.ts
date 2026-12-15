@@ -23,6 +23,31 @@ export interface PayrollSettings {
   whtSlabs: Array<{ from: number; to: number | null; fixed: number; rate: number }>;
   /** proration basis for section A */
   prorationBasis: 'calendar' | 'working';
+  /**
+   * How the monthly tax is worked out.
+   *   yearly   the tax year (July to June) as a whole: tax on what the person
+   *            is expected to earn in it, less tax already cut, spread over
+   *            the months left. A bonus month is not over-taxed and every
+   *            month corrects the ones before it.
+   *   monthly  each month alone: tax on (this month × 12) ÷ 12
+   */
+  taxMethod: 'yearly' | 'monthly';
+  /** medical allowance is tax free up to this percent of basic; 0 = fully taxed */
+  medicalExemptPercentOfBasic: number;
+  /** pay cut for attendance, worked out from the attendance sheet */
+  attendance: AttendanceCutRules;
+}
+
+export interface AttendanceCutRules {
+  /** off = attendance never changes pay */
+  enabled: boolean;
+  /** days of pay cut for one absent day */
+  absentDays: number;
+  /** days of pay cut for one half day */
+  halfDayDays: number;
+  /** this many late arrivals in the month cost `lateCutDays` of pay; 0 = lates are not cut */
+  latesPerCut: number;
+  lateCutDays: number;
 }
 
 export interface LeaveSettings {
@@ -74,6 +99,10 @@ export const DEFAULT_SETTINGS = {
       { from: 4_100_000, to: null, fixed: 616_000, rate: 35 },
     ],
     prorationBasis: 'calendar',
+    taxMethod: 'yearly',
+    medicalExemptPercentOfBasic: 10,
+    // off until HR has checked the attendance sheet is right for everyone
+    attendance: { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 },
   } satisfies PayrollSettings as PayrollSettings,
   leave: { weekendDays: [0, 6], holidays: [] } satisfies LeaveSettings as LeaveSettings,
   // no slabs = no incentive until HR sets the rates

@@ -65,6 +65,28 @@ export interface EngineInput {
   manualLines: EngineManualLine[];
   /** computed additions, e.g. the sales incentive; paid in B before manual lines */
   autoAdditions?: Array<{ component: string; amount: number }>;
+  /** the month's attendance, when the company cuts pay for it (settings.attendance.enabled) */
+  attendance?: EngineAttendance | null;
+  /**
+   * Where the person stands in the tax year, for settings.taxMethod = 'yearly'.
+   * Absent = nothing before this month, and the months left are counted to June.
+   */
+  taxYear?: EngineTaxYear | null;
+}
+
+export interface EngineAttendance {
+  absent: number;
+  halfDays: number;
+  lates: number;
+}
+
+export interface EngineTaxYear {
+  /** taxable pay on this tax year's earlier payslips */
+  taxableSoFar: number;
+  /** tax already cut on them */
+  taxSoFar: number;
+  /** months after this one still to be paid in the tax year (0 for a leaver's last month) */
+  monthsLeft: number;
 }
 
 export interface EnginePeriod {
@@ -105,12 +127,21 @@ export interface EngineResult {
   totalB: number;
   totalC: number;
   net: number;
+  /** pay that tax was worked on this month: A + B, less attendance cuts and the tax-free medical */
+  taxable: number;
+  /** the tax-free part of the medical allowance this month */
+  medicalExempt: number;
+  /** days of pay cut for attendance, by reason; all zero when attendance does not cut pay */
+  attendanceCut: { absent: number; halfDays: number; lates: number; days: number; amount: number };
+  /** the yearly tax working, when that method was used */
+  taxWorking: { expectedYear: number; taxForYear: number; taxSoFar: number; monthsLeft: number } | null;
   /** things a reviewer should know (no rate for part of the month, loan capped, …) */
   warnings: string[];
 }
 
 export const A_COMPONENTS = ['Basic', 'House rent', 'Medical', 'Petrol', 'Other'] as const;
-export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', 'Loan / advance'] as const;
+export const ATTENDANCE_COMPONENTS = { absent: 'Absent days', halfDays: 'Half days', lates: 'Late arrivals' } as const;
+export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', 'Absent days', 'Half days', 'Late arrivals', 'Loan / advance'] as const;
 export const B_SUGGESTIONS = [
   'Incentive',
   'Overtime',
@@ -135,6 +166,39 @@ export function annualTax(income: number, slabs: PayrollSettings['whtSlabs']): n
 /** Monthly withholding tax for a month's taxable pay, annualized ×12 then ÷12. */
 export function monthlyWht(monthlyTaxable: number, slabs: PayrollSettings['whtSlabs']): number {
   return Math.round(annualTax(monthlyTaxable * 12, slabs) / 12);
+}
+
+/** July of the tax year a month falls in: '2026-12' → '2026-07', '2027-03' → '2026-07'. */
+export function taxYearStart(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return `${m >= 7 ? y : y - 1}-07`;
+}
+
+/** Months after `month` up to June, the end of its tax year: December → 6, June → 0. */
+export function monthsToTaxYearEnd(month: string): number {
+  const m = Number(month.split('-')[1]);
+  return m >= 7 ? 18 - m : 6 - m;
+}
+
+/**
+ * This month's tax on the yearly method: the tax on what the person is
+ * expected to earn in the tax year, less what was already cut, spread evenly
+ * over this month and the months left.
+ */
+export function yearlyWht(
+  i: { taxableSoFar: number; taxSoFar: number; taxableNow: number; regularMonthly: number; monthsLeft: number },
+  slabs: PayrollSettings['whtSlabs'],
+): { tax: number; expectedYear: number; taxForYear: number } {
+  const expectedYear = i.taxableSoFar + i.taxableNow + i.regularMonthly * i.monthsLeft;
+  const taxForYear = annualTax(expectedYear, slabs);
+  const tax = Math.max(0, Math.round((taxForYear - i.taxSoFar) / (i.monthsLeft + 1)));
+  return { tax, expectedYear: Math.round(expectedYear), taxForYear: Math.round(taxForYear) };
+}
+
+/** The tax-free part of a medical allowance: up to `percent` of basic. */
+export function medicalExemption(medical: number, basic: number, percent: number): number {
+  if (percent <= 0 || medical <= 0 || basic <= 0) return 0;
+  return Math.min(medical, Math.round((basic * percent) / 100));
 }
 
 export function computePayslip(input: EngineInput): EngineResult {
@@ -207,10 +271,12 @@ export function computePayslip(input: EngineInput): EngineResult {
   // every component's share of the paid days, by name, in the order the rows list them;
   // older rows give Basic, House rent, Medical, Petrol, Other (the fixed columns)
   const exact = new Map<string, number>();
+  const medicalNames = new Set<string>();
   for (const p of periods) {
     const s = byId.get(p.structureId)!;
     for (const c of componentsOf(s)) {
       if (c.key === BASIC_KEY) continue;
+      if (c.key === 'medical') medicalNames.add(c.name);
       exact.set(c.name, (exact.get(c.name) ?? 0) + (daysOfMonth > 0 ? (c.amount / daysOfMonth) * p.paidDays : 0));
     }
   }
@@ -228,7 +294,7 @@ export function computePayslip(input: EngineInput): EngineResult {
   for (const l of autoB) lines.push({ section: 'B', component: l.component, amount: l.amount, isManual: false, sortOrder: order++ });
   for (const l of manualB) lines.push({ section: 'B', component: l.component, amount: l.amount, isManual: true, sortOrder: order++ });
 
-  /* C: statutory, loan, manual --------------------------------------- */
+  /* C: statutory, attendance, loan, manual ---------------------------- */
   const latest = inForce[inForce.length - 1];
   const paidAnyDay = periods.some((p) => p.paidDays > 0);
   const auto: Array<{ component: string; amount: number }> = [];
@@ -239,10 +305,66 @@ export function computePayslip(input: EngineInput): EngineResult {
   if (latest?.eobiApplicable && paidAnyDay && settings.eobiEmployeeAmount > 0) {
     auto.push({ component: 'EOBI', amount: settings.eobiEmployeeAmount });
   }
+
+  // Attendance: each reason costs days of pay at the latest daily rate, and
+  // never more in total than was earned in A.
+  const rules = settings.attendance;
+  const att = input.attendance;
+  const attendanceCut = { absent: 0, halfDays: 0, lates: 0, days: 0, amount: 0 };
+  const attendanceLines: Array<{ component: string; amount: number }> = [];
+  if (rules?.enabled && att && latest && daysOfMonth > 0) {
+    const daily = latest.grossSalary / daysOfMonth;
+    const parts: Array<[keyof typeof ATTENDANCE_COMPONENTS, number, number]> = [
+      ['absent', att.absent, att.absent * rules.absentDays],
+      ['halfDays', att.halfDays, att.halfDays * rules.halfDayDays],
+      ['lates', att.lates, rules.latesPerCut > 0 ? Math.floor(att.lates / rules.latesPerCut) * rules.lateCutDays : 0],
+    ];
+    let room = Math.max(0, grossA);
+    for (const [key, times, days] of parts) {
+      attendanceCut[key] = times;
+      if (days <= 0) continue;
+      const amount = Math.min(room, Math.round(daily * days));
+      if (amount <= 0) continue;
+      room -= amount;
+      attendanceCut.days += days;
+      attendanceCut.amount += amount;
+      attendanceLines.push({ component: ATTENDANCE_COMPONENTS[key], amount });
+    }
+    if (attendanceCut.amount > 0) {
+      const said = [
+        att.absent ? `${att.absent} absent` : '',
+        att.halfDays ? `${att.halfDays} half day${att.halfDays === 1 ? '' : 's'}` : '',
+        att.lates ? `${att.lates} late` : '',
+      ].filter(Boolean);
+      warnings.push(`Attendance: ${said.join(', ')}. ${attendanceCut.days} day${attendanceCut.days === 1 ? '' : 's'} of pay cut`);
+    }
+  }
+
+  // Tax is worked on what was really earned: attendance cuts come off, and so
+  // does the tax-free part of the medical allowance.
+  const medical = others.filter((o) => medicalNames.has(o.component)).reduce((n, o) => n + o.amount, 0);
+  const medicalExempt = medicalExemption(medical, basic, settings.medicalExemptPercentOfBasic ?? 0);
+  const taxable = Math.max(0, grossA + totalB - attendanceCut.amount - medicalExempt);
+  let taxWorking: EngineResult['taxWorking'] = null;
   if (latest?.whtApplicable) {
-    const wht = monthlyWht(grossA + totalB, settings.whtSlabs);
+    let wht: number;
+    if (settings.taxMethod === 'monthly') {
+      wht = monthlyWht(taxable, settings.whtSlabs);
+    } else {
+      const leftThisMonth = !!input.lastWorkingDay && input.lastWorkingDay <= end;
+      const monthsLeft = leftThisMonth ? 0 : (input.taxYear?.monthsLeft ?? monthsToTaxYearEnd(month));
+      const full = componentsOf(latest);
+      const fullBasic = full.find((c) => c.key === BASIC_KEY)?.amount ?? 0;
+      const fullMedical = full.filter((c) => c.key === 'medical').reduce((n, c) => n + c.amount, 0);
+      const regularMonthly = Math.max(0, latest.grossSalary - medicalExemption(fullMedical, fullBasic, settings.medicalExemptPercentOfBasic ?? 0));
+      const taxSoFar = input.taxYear?.taxSoFar ?? 0;
+      const y = yearlyWht({ taxableSoFar: input.taxYear?.taxableSoFar ?? 0, taxSoFar, taxableNow: taxable, regularMonthly, monthsLeft }, settings.whtSlabs);
+      wht = y.tax;
+      taxWorking = { expectedYear: y.expectedYear, taxForYear: y.taxForYear, taxSoFar, monthsLeft };
+    }
     if (wht > 0) auto.push({ component: 'Withholding tax', amount: wht });
   }
+  auto.push(...attendanceLines);
   const manualC = input.manualLines.filter((l) => l.section === 'C');
   const cSoFar = auto.reduce((n, l) => n + l.amount, 0) + manualC.reduce((n, l) => n + l.amount, 0);
   if (input.loan && input.loan.balance > 0 && input.loan.installment > 0) {
@@ -276,6 +398,10 @@ export function computePayslip(input: EngineInput): EngineResult {
     totalB,
     totalC,
     net,
+    taxable,
+    medicalExempt,
+    attendanceCut,
+    taxWorking,
     warnings,
   };
 }
