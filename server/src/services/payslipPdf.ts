@@ -36,6 +36,7 @@ export interface PayslipPdfData {
   totalDeductionsC: number;
   netTotal: number;
   lines: Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }>;
+  loan?: { balanceBefore: number; deducted: number; balanceAfter: number; installment: number; given: Array<{ type: string; amount: number; date: string; note: string | null }> } | null;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -186,6 +187,30 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
   const leftEnd = section('B', 'Additions', '+ ', p.totalAdditionsB, L, section('A', 'Gross earned', '', p.grossA, L, y));
   const rightEnd = section('C', 'Deductions', '- ', p.totalDeductionsC, L + half + 32, y);
   y = Math.max(leftEnd, rightEnd) + 4;
+
+  // loan or advance: what was owed, what this payslip takes, what is left
+  if (p.loan) {
+    rule(y);
+    y += 10;
+    text('Loan / advance', L, y, { size: 8, color: INK3 });
+    y += 13;
+    for (const g of p.loan.given) {
+      text(`${label(g.type)} of PKR ${money(g.amount)} given on ${day(g.date)}${g.note ? ` (${g.note})` : ''}`, L, y, { size: 9, color: INK2, width: W });
+      y += 13;
+    }
+    const cols: Array<[string, number]> = [
+      ['Owed before', p.loan.balanceBefore],
+      ['Monthly installment', p.loan.installment],
+      ['Taken this month', p.loan.deducted],
+      ['Still owed', p.loan.balanceAfter],
+    ];
+    cols.forEach(([t, v], i) => {
+      const x = L + (W / 4) * i;
+      text(t, x, y + 2, { size: 8, color: INK3 });
+      text(money(v), x, y + 13, { size: 10, font: 'Courier-Bold' });
+    });
+    y += 34;
+  }
 
   // net with a double rule, like the bottom of a salary sheet
   rule(y, '#bdbdbd', 0.75);

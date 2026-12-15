@@ -6,6 +6,9 @@
  *            (12 sales, slabs 1→300, 10→500: 12 × 500 = 6,000)
  *   stepped  each sale at the rate of its own slab
  *            (12 sales: 9 × 300 + 3 × 500 = 4,200)
+ *   daily    each day pays one amount, by the sales made that day
+ *            (slabs 1→2,000, 2→5,000, 3→10,000; days of 1, 2 and 4 sales:
+ *            2,000 + 5,000 + 10,000 = 17,000). Needs the sales per day.
  */
 import type { IncentivePlan } from './settings.js';
 
@@ -14,7 +17,7 @@ export interface IncentiveStep {
   /** last sale number in this slab; null = no ceiling */
   to: number | null;
   rate: number;
-  /** sales paid at this rate */
+  /** sales paid at this rate; in a daily plan, days paid this amount */
   count: number;
   amount: number;
 }
@@ -27,15 +30,28 @@ export interface IncentiveResult {
   steps: IncentiveStep[];
   /** sales still needed for the next slab, null at the top */
   toNext: number | null;
+  /** true when the plan pays per day: `steps` then count days, not sales */
+  daily?: boolean;
 }
 
 export function sortedSlabs(plan: IncentivePlan) {
   return [...plan.slabs].filter((s) => s.from >= 1 && s.rate >= 0).sort((a, b) => a.from - b.from);
 }
 
-export function computeIncentive(sales: number, plan: IncentivePlan): IncentiveResult {
+export function computeIncentive(sales: number, plan: IncentivePlan, perDay: number[] = []): IncentiveResult {
   const slabs = sortedSlabs(plan);
   const n = Math.max(0, Math.floor(sales));
+  if (plan.mode === 'daily') {
+    const steps = slabs
+      .map((s, i) => {
+        const upper = slabs[i + 1] ? slabs[i + 1].from - 1 : null;
+        const days = perDay.filter((d) => d >= s.from && (upper === null || d <= upper)).length;
+        return { from: s.from, to: upper, rate: s.rate, count: days, amount: days * s.rate };
+      })
+      .filter((s) => s.count > 0);
+    const top = steps[steps.length - 1];
+    return { sales: n, amount: steps.reduce((t, s) => t + s.amount, 0), slab: top ? { from: top.from, rate: top.rate } : null, steps, toNext: null, daily: true };
+  }
   const reachedIdx = slabs.reduce((idx, s, i) => (n >= s.from ? i : idx), -1);
   const next = slabs[reachedIdx + 1];
   const toNext = next ? next.from - n : null;

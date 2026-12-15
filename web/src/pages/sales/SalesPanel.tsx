@@ -73,7 +73,7 @@ function Working({ label, r, hasSlabs }: { label: string; r: IncentiveResult; ha
         ? `${r.sales} sales, below the target`
         : r.steps
             .filter((s) => s.count > 0)
-            .map((s) => `${s.count} × ${money(s.rate)}`)
+            .map((s) => (r.daily ? `${s.count} ${s.count === 1 ? 'day' : 'days'} of ${s.from}${s.to === null ? '+' : s.to > s.from ? `-${s.to}` : ''} × ${money(s.rate)}` : `${s.count} × ${money(s.rate)}`))
             .join(' + ') + ` = ${money(r.amount)}`}
       {r.toNext !== null && `, ${r.toNext} more for the next slab`}
     </p>

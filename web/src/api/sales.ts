@@ -8,7 +8,7 @@ export interface Slab {
   rate: number;
 }
 export interface Plan {
-  mode: 'reached' | 'stepped';
+  mode: 'reached' | 'stepped' | 'daily';
   slabs: Slab[];
 }
 export interface IncentivePlan {
@@ -66,6 +66,7 @@ export interface IncentiveResult {
   slab: Slab | null;
   steps: Array<{ from: number; to: number | null; rate: number; count: number; amount: number }>;
   toNext: number | null;
+  daily?: boolean;
 }
 
 export interface PersonMonth {

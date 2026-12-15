@@ -153,6 +153,40 @@ function PayslipDocument({ p }: { p: Payslip }) {
         </div>
       </section>
 
+      {p.sales && (p.sales.closer > 0 || p.sales.fronter > 0) && (
+        <section className="border-t border-line py-4 text-sm">
+          <p className="mb-2 text-xs text-ink-3">Sales this month</p>
+          <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
+            <Item label="Sales closed" value={String(p.sales.closer)} mono />
+            <Item label="Closer incentive" value={money(p.sales.closerIncentive)} mono />
+            <Item label="Transfers sold" value={String(p.sales.fronter)} mono />
+            <Item label="Fronter incentive" value={money(p.sales.fronterIncentive)} mono />
+          </div>
+        </section>
+      )}
+
+      {p.loan && (
+        <section className="border-t border-line py-4 text-sm">
+          <p className="mb-2 text-xs text-ink-3">Loan / advance</p>
+          {p.loan.given.length > 0 && (
+            <ul className="mb-3 space-y-1 text-ink-2">
+              {p.loan.given.map((g, i) => (
+                <li key={i}>
+                  {label(g.type)} of PKR <span className="num">{money(g.amount)}</span> given on {date(g.date)}
+                  {g.note ? <span className="text-ink-3"> ({g.note})</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
+            <Item label="Owed before" value={money(p.loan.balanceBefore)} mono />
+            <Item label="Monthly installment" value={money(p.loan.installment)} mono />
+            <Item label="Taken this month" value={money(p.loan.deducted)} mono />
+            <Item label="Still owed" value={money(p.loan.balanceAfter)} mono />
+          </div>
+        </section>
+      )}
+
       <section className="flex items-baseline gap-3 border-y-[3px] border-double border-ink/15 py-4">
         <span className="num w-4 text-xs text-ink-3">=</span>
         <span className="flex-1">

@@ -10,6 +10,7 @@ function incentive(sales: number, plan: Plan): number {
   const slabs = [...plan.slabs].filter((s) => s.from >= 1).sort((a, b) => a.from - b.from);
   const idx = slabs.reduce((i, s, k) => (sales >= s.from ? k : i), -1);
   if (idx < 0) return 0;
+  if (plan.mode === 'daily') return slabs[idx].rate;
   if (plan.mode === 'reached') return sales * slabs[idx].rate;
   let total = 0;
   for (let k = 0; k <= idx; k++) {
@@ -90,10 +91,11 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
   };
   const add = () => {
     const last = slabs[slabs.length - 1];
-    onChange({ ...plan, slabs: [...slabs, last ? { from: last.from + 10, rate: last.rate } : { from: 1, rate: 0 }] });
+    onChange({ ...plan, slabs: [...slabs, last ? { from: last.from + (plan.mode === 'daily' ? 1 : 10), rate: last.rate } : { from: 1, rate: 0 }] });
   };
   const sorted = [...slabs].sort((a, b) => a.from - b.from);
   const n = Number(tryN) || 0;
+  const daily = plan.mode === 'daily';
 
   return (
     <Card>
@@ -105,6 +107,7 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
             options={[
               { value: 'reached', label: 'Slab reached' },
               { value: 'stepped', label: 'Per slab' },
+              { value: 'daily', label: 'Per day' },
             ]}
             value={plan.mode}
             onChange={(mode) => onChange({ ...plan, mode })}
@@ -113,10 +116,11 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
       />
       <div className="px-5 pb-5">
         <p className="mb-4 text-xs text-ink-3">
-          {plan.mode === 'reached'
-            ? 'Every sale in the month is paid at the rate of the highest slab reached'
-            : 'Each sale is paid at the rate of the slab it falls in'}
-          . Sales below the first slab earn nothing.
+          {plan.mode === 'daily'
+            ? 'Each day is paid one amount, by the number of sales made that day. The amounts of all days are added for the month. A day below the first slab earns nothing.'
+            : plan.mode === 'reached'
+              ? 'Every sale in the month is paid at the rate of the highest slab reached. Sales below the first slab earn nothing.'
+              : 'Each sale is paid at the rate of the slab it falls in. Sales below the first slab earn nothing.'}
         </p>
         {slabs.length === 0 ? (
           <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No slabs, so {role === 'closer' ? 'closers' : 'fronters'} earn no incentive</p>
@@ -124,9 +128,9 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-ink-3">
-                <th className="pb-2 font-normal">From sales</th>
+                <th className="pb-2 font-normal">{daily ? 'Sales in a day' : 'From sales'}</th>
                 <th className="pb-2 font-normal">Up to</th>
-                <th className="pb-2 font-normal">PKR per sale</th>
+                <th className="pb-2 font-normal">{daily ? 'PKR for the day' : 'PKR per sale'}</th>
                 <th className="w-8" />
               </tr>
             </thead>
@@ -160,7 +164,7 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
           {slabs.length > 0 && (
             <p className="ml-auto flex items-center gap-2 text-sm text-ink-2">
               <input className="input num h-8 w-16" inputMode="numeric" value={tryN} onChange={(e) => setTryN(e.target.value.replace(/[^\d]/g, ''))} aria-label="Try a number of sales" />
-              sales earn <span className="num font-medium text-ink">PKR {money(incentive(n, plan))}</span>
+              {daily ? 'sales in one day earn' : 'sales earn'} <span className="num font-medium text-ink">PKR {money(incentive(n, plan))}</span>
             </p>
           )}
         </div>

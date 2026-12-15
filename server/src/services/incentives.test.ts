@@ -60,3 +60,19 @@ describe('sales incentive', () => {
     expect(withSales.net).toBe(60000 + 6000 - tax(withSales));
   });
 });
+
+describe('a plan that pays per day', () => {
+  const plan = { mode: 'daily' as const, slabs: [{ from: 1, rate: 2000 }, { from: 2, rate: 5000 }, { from: 3, rate: 10000 }] };
+
+  it('pays each day one amount by the sales made that day', () => {
+    const r = computeIncentive(7, plan, [1, 2, 4]);
+    expect(r.amount).toBe(17000);
+    expect(r.daily).toBe(true);
+    expect(r.steps.map((s) => [s.from, s.count, s.amount])).toEqual([[1, 1, 2000], [2, 1, 5000], [3, 1, 10000]]);
+  });
+
+  it('pays nothing for a day below the first slab, or with no days', () => {
+    expect(computeIncentive(1, { ...plan, slabs: [{ from: 2, rate: 5000 }] }, [1]).amount).toBe(0);
+    expect(computeIncentive(0, plan).amount).toBe(0);
+  });
+});

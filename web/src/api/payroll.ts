@@ -98,6 +98,8 @@ export interface Payslip {
   workingDays: number;
   periods: RatePeriod[];
   warnings: string[];
+  loan: { balanceBefore: number; deducted: number; balanceAfter: number; installment: number; given: Array<{ type: 'loan' | 'advance'; amount: number; date: string; note: string | null }> } | null;
+  sales: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number } | null;
   currentSalaryDays: number;
   newSalaryDays: number;
   notJoinedDays: number;

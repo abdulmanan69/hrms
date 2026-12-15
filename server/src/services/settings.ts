@@ -84,9 +84,11 @@ export interface IncentiveSlab {
  * slab's `from` earn nothing (the target).
  *   reached: every sale is paid at the rate of the highest slab reached
  *   stepped: each sale is paid at the rate of the slab it falls in
+ *   daily:   each day is paid one amount, by the number of sales that day;
+ *            a slab's `rate` is then the amount for the whole day
  */
 export interface IncentivePlan {
-  mode: 'reached' | 'stepped';
+  mode: 'reached' | 'stepped' | 'daily';
   slabs: IncentiveSlab[];
 }
 

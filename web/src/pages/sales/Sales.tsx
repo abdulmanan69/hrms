@@ -207,7 +207,7 @@ function PeopleTable({ s }: { s: SalesSummary }) {
                 <td className="td text-ink-2">{p.department ?? ''}</td>
                 <td className="td num text-right">{p.closer}</td>
                 {showFronter && <td className="td num text-right text-ink-2">{p.fronter}</td>}
-                <td className="td text-xs text-ink-3">{p.closer > 0 ? nextText(p.closerToNext, s.plan.closer.slabs.length > 0) : p.fronter > 0 ? nextText(p.fronterToNext, s.plan.fronter.slabs.length > 0) : ''}</td>
+                <td className="td text-xs text-ink-3">{p.closer > 0 ? nextText(p.closerToNext, s.plan.closer.slabs.length > 0 && s.plan.closer.mode !== 'daily') : p.fronter > 0 ? nextText(p.fronterToNext, s.plan.fronter.slabs.length > 0 && s.plan.fronter.mode !== 'daily') : ''}</td>
                 <td className="td num text-right font-medium">{money(p.incentive)}</td>
               </tr>
             ))}

@@ -269,6 +269,32 @@ export interface PayslipSnapshot {
   attendance?: EngineResult['attendanceCut'];
   /** paid leave the absences use up, by leave type; taken from the balance when the run is approved */
   leaveUsed?: Array<{ leaveTypeId: number; name: string; days: number }>;
+  /** the person's loan or advance: what was owed, what this payslip takes and what is left */
+  loan?: LoanOnPayslip;
+}
+
+export interface LoanOnPayslip {
+  /** owed before this payslip */
+  balanceBefore: number;
+  /** taken from this payslip */
+  deducted: number;
+  /** still owed after this payslip */
+  balanceAfter: number;
+  /** the agreed monthly installment */
+  installment: number;
+  /** the loans and advances given, newest first (five at most) */
+  given: Array<{ type: 'loan' | 'advance'; amount: number; date: string; note: string | null }>;
+}
+
+/** The loans and advances given to a person, newest first. */
+async function loansGiven(tx: DbOrTx, sipId: string): Promise<LoanOnPayslip['given']> {
+  const rows = await tx
+    .select({ type: loansAdvances.entryType, amount: loansAdvances.amount, date: loansAdvances.entryDate, note: loansAdvances.note })
+    .from(loansAdvances)
+    .where(and(eq(loansAdvances.sipId, sipId), inArray(loansAdvances.entryType, ['loan', 'advance'])))
+    .orderBy(desc(loansAdvances.id))
+    .limit(5);
+  return rows.map((r) => ({ type: r.type as 'loan' | 'advance', amount: r.amount, date: r.date, note: r.note }));
 }
 
 type Run = typeof payrollRuns.$inferSelect;
@@ -339,6 +365,11 @@ export async function computeAndSave(
     taxYear,
   });
   const earned = incentiveOf(counts, ctx.incentives);
+  const loanTaken = result.lines.filter((l) => l.section === 'C' && l.component === 'Loan / advance').reduce((n, l) => n + l.amount, 0);
+  const loanInfo: LoanOnPayslip | null =
+    loan.balance > 0 || loanTaken > 0
+      ? { balanceBefore: loan.balance, deducted: loanTaken, balanceAfter: Math.max(0, loan.balance - loanTaken), installment: loan.installment, given: await loansGiven(tx, sipId) }
+      : null;
 
   const snapshot: PayslipSnapshot = {
     name: fullName(emp.e),
@@ -359,6 +390,7 @@ export async function computeAndSave(
     medicalExempt: result.medicalExempt,
     taxWorking: result.taxWorking,
     ...(att ? { attendance: result.attendanceCut } : {}),
+    ...(loanInfo ? { loan: loanInfo } : {}),
     ...(result.attendanceCut.leaveDays > 0 ? { leaveUsed: splitOverTypes(result.attendanceCut.leaveDays, leaveLeft) } : {}),
     ...(counts && (counts.closer || counts.fronter)
       ? {

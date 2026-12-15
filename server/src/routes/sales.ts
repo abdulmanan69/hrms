@@ -33,7 +33,7 @@ const role = z.enum(['closer', 'fronter']);
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 
 const planSchema = z.object({
-  mode: z.enum(['reached', 'stepped']),
+  mode: z.enum(['reached', 'stepped', 'daily']),
   slabs: z
     .array(z.object({ from: z.number().int().min(1).max(100_000), rate: z.number().int().min(0).max(10_000_000) }))
     .max(20)
@@ -120,9 +120,10 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
       .where(and(eq(sales.status, 'void'), gte(sales.saleDate, start), lte(sales.saleDate, end), where));
 
     const plan = await getSetting(db, 'incentives');
+    const counted = await salesCounts(db, q.month, perPerson.map((p) => p.sipId));
     const people = perPerson
       .map((p) => {
-        const inc = incentiveOf({ closer: p.closer, fronter: p.fronter }, plan);
+        const inc = incentiveOf(counted.get(p.sipId) ?? { closer: p.closer, fronter: p.fronter }, plan);
         return {
           ...p,
           closerIncentive: inc.closer.amount,

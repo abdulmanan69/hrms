@@ -9,7 +9,8 @@ import { monthBounds } from '../lib/dates.js';
 import { computeIncentive, ROLE_COMPONENT, SALE_ROLES, type IncentiveResult, type SaleRole } from './incentives.js';
 import type { IncentiveSettings } from './settings.js';
 
-export type RoleCounts = Record<SaleRole, number>;
+/** Sales in the month per role; `days` holds the count of each day that had sales (for plans that pay per day). */
+export type RoleCounts = Record<SaleRole, number> & { days?: Record<SaleRole, number[]> };
 
 /** Confirmed sales per person and role in a month ('YYYY-MM'). */
 export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]): Promise<Map<string, RoleCounts>> {
@@ -17,7 +18,7 @@ export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]):
   if (sipIds && sipIds.length === 0) return out;
   const { start, end } = monthBounds(month);
   const rows = await tx
-    .select({ sipId: sales.sipId, role: sales.role, n: sql<number>`count(*)::int` })
+    .select({ sipId: sales.sipId, role: sales.role, day: sales.saleDate, n: sql<number>`count(*)::int` })
     .from(sales)
     .where(
       and(
@@ -27,10 +28,13 @@ export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]):
         sipIds ? inArray(sales.sipId, sipIds) : undefined,
       ),
     )
-    .groupBy(sales.sipId, sales.role);
+    .groupBy(sales.sipId, sales.role, sales.saleDate);
   for (const r of rows) {
-    const c = out.get(r.sipId) ?? { closer: 0, fronter: 0 };
-    if (r.role === 'closer' || r.role === 'fronter') c[r.role] = r.n;
+    const c = out.get(r.sipId) ?? { closer: 0, fronter: 0, days: { closer: [], fronter: [] } };
+    if (r.role === 'closer' || r.role === 'fronter') {
+      c[r.role] += r.n;
+      c.days![r.role].push(r.n);
+    }
     out.set(r.sipId, c);
   }
   return out;
@@ -43,8 +47,8 @@ export interface PersonIncentive {
 }
 
 export function incentiveOf(counts: RoleCounts | undefined, plan: IncentiveSettings): PersonIncentive {
-  const closer = computeIncentive(counts?.closer ?? 0, plan.closer);
-  const fronter = computeIncentive(counts?.fronter ?? 0, plan.fronter);
+  const closer = computeIncentive(counts?.closer ?? 0, plan.closer, counts?.days?.closer);
+  const fronter = computeIncentive(counts?.fronter ?? 0, plan.fronter, counts?.days?.fronter);
   return { closer, fronter, total: closer.amount + fronter.amount };
 }
 
