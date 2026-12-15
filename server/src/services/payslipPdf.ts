@@ -36,6 +36,11 @@ export interface PayslipPdfData {
   totalDeductionsC: number;
   netTotal: number;
   lines: Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }>;
+  /** every standard line, also at zero; drawn in place of `lines` when given */
+  fullLines?: Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }>;
+  attendance?: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number } | null;
+  tax?: { taxable: number | null; medicalExempt: number; withheld: number; working: { expectedYear: number; taxForYear: number; taxSoFar: number; monthsLeft: number } | null } | null;
+  sales?: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number } | null;
   loan?: { balanceBefore: number; deducted: number; balanceAfter: number; installment: number; given: Array<{ type: string; amount: number; date: string; note: string | null }> } | null;
 }
 
@@ -83,7 +88,7 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
   const L = 56;
   const R = doc.page.width - 56;
   const W = R - L;
-  let y = 56;
+  let y = 44;
 
   const text = (s: string, x: number, yy: number, o: { size?: number; color?: string; font?: string; width?: number; align?: 'left' | 'right' | 'center' } = {}) => {
     doc
@@ -122,13 +127,13 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
   const colW = W / 3;
   fields.forEach(([k, v], i) => {
     const cx = L + (i % 3) * colW;
-    const cy = y + Math.floor(i / 3) * 34;
+    const cy = y + Math.floor(i / 3) * 28;
     text(k, cx, cy, { size: 8, color: INK3 });
-    text(v, cx, cy + 12, { size: 9.5, width: colW - 12, font: ['SIP ID', 'CNIC', 'Account'].includes(k) ? 'Courier' : 'Helvetica' });
+    text(v, cx, cy + 11, { size: 9.5, width: colW - 12, font: ['SIP ID', 'CNIC', 'Account'].includes(k) ? 'Courier' : 'Helvetica' });
   });
-  y += Math.ceil(fields.length / 3) * 34 + 6;
+  y += Math.ceil(fields.length / 3) * 28 + 6;
   rule(y);
-  y += 14;
+  y += 12;
 
   // days
   const paid = p.currentSalaryDays + p.newSalaryDays;
@@ -141,12 +146,12 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
   dayCols.forEach(([k, v], i) => {
     const cx = L + i * (W / 4);
     text(k, cx, y, { size: 8, color: INK3 });
-    text(v, cx, y + 12, { size: 9.5, font: 'Courier' });
+    text(v, cx, y + 11, { size: 9.5, font: 'Courier' });
   });
-  y += 34;
+  y += 28;
 
-  // rate periods, only when there is more than one (increment) or a partial month
-  if (p.periods.length > 1 || p.notJoinedDays > 0 || p.unpaidDays > 0) {
+  // rate periods: the monthly gross each part of the month was paid at
+  if (p.periods.length > 0) {
     rule(y);
     y += 12;
     text('Rate periods', L, y, { size: 8, color: INK3 });
@@ -160,7 +165,7 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
     y += 2;
   }
   rule(y);
-  y += 18;
+  y += 14;
 
   // ledger: A and B on the left, C on the right
   const half = (W - 32) / 2;
@@ -172,7 +177,7 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
     yy += 16;
     doc.moveTo(x, yy).lineTo(x + half, yy).lineWidth(0.5).strokeColor(LINE).stroke();
     yy += 7;
-    const items = p.lines.filter((l) => l.section === key);
+    const items = (p.fullLines ?? p.lines).filter((l) => l.section === key);
     if (items.length === 0) {
       text(key === 'B' ? 'No additions' : 'None', x + 16, yy, { size: 9, color: INK3 });
       yy += 14;
@@ -180,51 +185,102 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
     for (const l of items) {
       text(l.component, x + 16, yy, { size: 9, color: INK2, width: half - 110 });
       text(money(l.amount), x, yy, { size: 9, width: half, align: 'right', font: 'Courier' });
-      yy += 14;
+      yy += 13;
     }
-    return yy + 10;
+    return yy + 8;
   };
   const leftEnd = section('B', 'Additions', '+ ', p.totalAdditionsB, L, section('A', 'Gross earned', '', p.grossA, L, y));
   const rightEnd = section('C', 'Deductions', '- ', p.totalDeductionsC, L + half + 32, y);
-  y = Math.max(leftEnd, rightEnd) + 4;
+  y = Math.max(leftEnd, rightEnd) + 2;
 
-  // loan or advance: what was owed, what this payslip takes, what is left
-  if (p.loan) {
+  // the rest can run past the page on a payslip with many lines: carry on overleaf
+  const bottom = doc.page.height - 66;
+  const room = (h: number) => {
+    if (y + h <= bottom) return;
+    doc.addPage();
+    y = 44;
+  };
+  /** A titled row of figures in equal columns. */
+  const strip = (title: string, cols: Array<[string, string]>, notes: string[] = []) => {
+    room(44 + notes.length * 12);
     rule(y);
-    y += 10;
-    text('Loan / advance', L, y, { size: 8, color: INK3 });
-    y += 13;
-    for (const g of p.loan.given) {
-      text(`${label(g.type)} of PKR ${money(g.amount)} given on ${day(g.date)}${g.note ? ` (${g.note})` : ''}`, L, y, { size: 9, color: INK2, width: W });
-      y += 13;
+    y += 8;
+    text(title, L, y, { size: 8, color: INK3, font: 'Helvetica-Bold' });
+    y += 11;
+    for (const n of notes) {
+      text(n, L, y, { size: 8.5, color: INK2, width: W });
+      y += 12;
     }
-    const cols: Array<[string, number]> = [
-      ['Owed before', p.loan.balanceBefore],
-      ['Monthly installment', p.loan.installment],
-      ['Taken this month', p.loan.deducted],
-      ['Still owed', p.loan.balanceAfter],
-    ];
+    const cw = W / cols.length;
     cols.forEach(([t, v], i) => {
-      const x = L + (W / 4) * i;
-      text(t, x, y + 2, { size: 8, color: INK3 });
-      text(money(v), x, y + 13, { size: 10, font: 'Courier-Bold' });
+      const x = L + cw * i;
+      text(t, x, y, { size: 7.5, color: INK3, width: cw - 6 });
+      text(v, x, y + 10, { size: 9.5, font: 'Courier-Bold', width: cw - 6 });
     });
-    y += 34;
+    y += 25;
+  };
+  const dash = '-';
+
+  // attendance: what was missed, what paid leave covered and what it cost
+  const at = p.attendance;
+  strip('Attendance', [
+    ['Absent days', at ? num(at.absent) : dash],
+    ['Half days', at ? num(at.halfDays) : dash],
+    ['Late arrivals', at ? num(at.lates) : dash],
+    ['From paid leave', at ? num(at.leaveDays) : dash],
+    ['Days of pay cut', at ? num(at.days) : dash],
+    ['Amount cut', at ? money(at.amount) : dash],
+  ]);
+
+  // tax: the pay it was worked on and, on the yearly method, the working
+  const tx = p.tax;
+  if (tx) {
+    const w = tx.working;
+    strip('Income tax', [
+      ['Taxable this month', tx.taxable === null ? dash : money(tx.taxable)],
+      ['Tax-free medical', money(tx.medicalExempt)],
+      ['Expected for year', w ? money(w.expectedYear) : dash],
+      ['Tax for the year', w ? money(w.taxForYear) : dash],
+      ['Cut before', w ? money(w.taxSoFar) : dash],
+      ['Tax this month', money(tx.withheld)],
+    ]);
   }
 
+  // sales and the incentive they earned
+  const sl = p.sales;
+  strip('Sales this month', [
+    ['Sales closed', String(sl?.closer ?? 0)],
+    ['Closer incentive', money(sl?.closerIncentive ?? 0)],
+    ['Transfers sold', String(sl?.fronter ?? 0)],
+    ['Fronter incentive', money(sl?.fronterIncentive ?? 0)],
+  ]);
+
+  // loan or advance: what was owed, what this payslip takes, what is left
+  strip(
+    'Loan / advance',
+    [
+      ['Owed before', money(p.loan?.balanceBefore ?? 0)],
+      ['Monthly installment', money(p.loan?.installment ?? 0)],
+      ['Taken this month', money(p.loan?.deducted ?? 0)],
+      ['Still owed', money(p.loan?.balanceAfter ?? 0)],
+    ],
+    (p.loan?.given ?? []).slice(0, 2).map((g) => `${label(g.type)} of PKR ${money(g.amount)} given on ${day(g.date)}${g.note ? ` (${g.note})` : ''}`),
+  );
+
+  room(64);
   // net with a double rule, like the bottom of a salary sheet
   rule(y, '#bdbdbd', 0.75);
   rule(y + 2.5, '#bdbdbd', 0.75);
-  y += 14;
+  y += 11;
   text('=', L, y + 2, { size: 9, color: INK3, font: 'Courier' });
   text('Net pay, PKR', L + 16, y, { size: 12, font: 'Helvetica-Bold' });
   text(money(p.netTotal), L, y - 1, { size: 14, width: W, align: 'right', font: 'Courier-Bold', color: BRAND });
-  y += 22;
+  y += 19;
   text(amountInWords(p.netTotal), L + 16, y, { size: 9, color: INK2 });
-  y += 14;
+  y += 13;
   rule(y, '#bdbdbd', 0.75);
   rule(y + 2.5, '#bdbdbd', 0.75);
-  y += 22;
+  y += 12;
   text(`A + B - C = ${money(p.grossA)} + ${money(p.totalAdditionsB)} - ${money(p.totalDeductionsC)} = ${money(p.netTotal)}`, L, y, { size: 8.5, color: INK3, font: 'Courier' });
 
   // footer

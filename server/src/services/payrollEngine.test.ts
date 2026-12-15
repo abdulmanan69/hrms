@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annualTax, computePayslip, coverWithLeave, medicalExemption, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
+import { annualTax, computePayslip, coverWithLeave, medicalExemption, withStandardLines, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
 import { DEFAULT_SETTINGS, type PayrollSettings } from './settings.js';
 
 function structure(id: number, effectiveFrom: string, parts: Partial<EngineStructure>): EngineStructure {
@@ -362,5 +362,27 @@ describe('a monthly limit on paid leave for absences', () => {
     // 6 absent and 1 half day, plenty of leave, 2 days a month allowed
     const covered = coverWithLeave({ absent: 6, halfDays: 1 }, Math.min(20, 2));
     expect(covered).toEqual({ absent: 2, halfDays: 0, days: 2 });
+  });
+});
+
+describe('the full list of payslip lines', () => {
+  it('adds the standard lines at zero and keeps the rest after them', () => {
+    const full = withStandardLines([
+      { section: 'A', component: 'Basic', amount: 24000 },
+      { section: 'A', component: 'Petrol', amount: 3000 },
+      { section: 'B', component: 'Bonus', amount: 5000 },
+      { section: 'B', component: 'Eid gift', amount: 1000 },
+      { section: 'C', component: 'Absent days', amount: 6000 },
+    ]);
+    expect(full.filter((l) => l.section === 'A').map((l) => [l.component, l.amount])).toEqual([
+      ['Basic', 24000],
+      ['House rent', 0],
+      ['Medical', 0],
+      ['Petrol', 3000],
+    ]);
+    expect(full.find((l) => l.component === 'Withholding tax')?.amount).toBe(0);
+    expect(full.filter((l) => l.section === 'B').at(-1)?.component).toBe('Eid gift');
+    // nothing is added to or taken from the totals
+    expect(full.reduce((n, l) => n + l.amount, 0)).toBe(39000);
   });
 });

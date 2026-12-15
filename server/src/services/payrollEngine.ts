@@ -156,6 +156,34 @@ export interface EngineResult {
 export const A_COMPONENTS = ['Basic', 'House rent', 'Medical', 'Petrol', 'Other'] as const;
 export const ATTENDANCE_COMPONENTS = { absent: 'Absent days', halfDays: 'Half days', lates: 'Late arrivals' } as const;
 export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', 'Absent days', 'Half days', 'Late arrivals', 'Loan / advance'] as const;
+/**
+ * The lines every payslip lists, in order, also when the amount is zero, so a
+ * reader sees what was looked at and not only what was paid or cut.
+ */
+export const STANDARD_LINES: Record<'A' | 'B' | 'C', readonly string[]> = {
+  A: ['Basic', 'House rent', 'Medical'],
+  B: ['Sales incentive', 'Fronter incentive', 'Overtime', 'Bonus', 'Arrears', 'Traveling allowance'],
+  C: ['Withholding tax', 'Provident fund', 'EOBI', 'Absent days', 'Half days', 'Late arrivals', 'Loan / advance'],
+};
+
+/** A payslip's lines with the standard ones added at zero where the payslip has none; standard lines first. */
+export function withStandardLines<T extends { section: string; component: string; amount: number }>(
+  lines: T[],
+): Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }> {
+  const out: Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }> = [];
+  for (const section of ['A', 'B', 'C'] as const) {
+    const mine = lines.filter((l) => l.section === section);
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    for (const name of STANDARD_LINES[section]) {
+      const found = mine.filter((l) => same(l.component, name));
+      if (found.length === 0) out.push({ section, component: name, amount: 0 });
+      for (const l of found) out.push({ section, component: l.component, amount: l.amount });
+    }
+    for (const l of mine) if (!STANDARD_LINES[section].some((n) => same(n, l.component))) out.push({ section, component: l.component, amount: l.amount });
+  }
+  return out;
+}
+
 export const B_SUGGESTIONS = [
   'Incentive',
   'Overtime',

@@ -110,6 +110,16 @@ export interface Payslip {
   netTotal: number;
   computedAt: string;
   lines: PayslipLine[];
+  /** every standard line, also the ones at zero */
+  fullLines: Array<{ section: Section; component: string; amount: number }>;
+  attendance: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number } | null;
+  leaveUsed: Array<{ leaveTypeId: number; name: string; days: number }>;
+  tax: {
+    taxable: number | null;
+    medicalExempt: number;
+    withheld: number;
+    working: { expectedYear: number; taxForYear: number; taxSoFar: number; monthsLeft: number } | null;
+  };
 }
 
 export interface PayslipSummary {

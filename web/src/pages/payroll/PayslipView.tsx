@@ -81,7 +81,9 @@ export function PayslipView() {
 }
 
 function PayslipDocument({ p }: { p: Payslip }) {
-  const lines = (s: 'A' | 'B' | 'C') => p.lines.filter((l) => l.section === s);
+  const lines = (s: 'A' | 'B' | 'C') => (p.fullLines ?? p.lines).filter((l) => l.section === s);
+  const at = p.attendance;
+  const tw = p.tax?.working ?? null;
   return (
     <article className="card mx-auto max-w-[794px] px-8 py-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
       <header className="flex items-start justify-between gap-4 border-b border-line pb-5">
@@ -153,39 +155,62 @@ function PayslipDocument({ p }: { p: Payslip }) {
         </div>
       </section>
 
-      {p.sales && (p.sales.closer > 0 || p.sales.fronter > 0) && (
-        <section className="border-t border-line py-4 text-sm">
-          <p className="mb-2 text-xs text-ink-3">Sales this month</p>
-          <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
-            <Item label="Sales closed" value={String(p.sales.closer)} mono />
-            <Item label="Closer incentive" value={money(p.sales.closerIncentive)} mono />
-            <Item label="Transfers sold" value={String(p.sales.fronter)} mono />
-            <Item label="Fronter incentive" value={money(p.sales.fronterIncentive)} mono />
-          </div>
-        </section>
-      )}
+      <section className="border-t border-line py-4 text-sm">
+        <p className="mb-2 text-xs font-medium text-ink-3">Attendance</p>
+        <div className="grid grid-cols-3 gap-x-8 gap-y-3 sm:grid-cols-6 print:grid-cols-6">
+          <Item label="Absent days" value={at ? days(at.absent) : '—'} mono />
+          <Item label="Half days" value={at ? days(at.halfDays) : '—'} mono />
+          <Item label="Late arrivals" value={at ? String(at.lates) : '—'} mono />
+          <Item label="From paid leave" value={at ? days(at.leaveDays) : '—'} mono />
+          <Item label="Days of pay cut" value={at ? days(at.days) : '—'} mono />
+          <Item label="Amount cut" value={at ? money(at.amount) : '—'} mono />
+        </div>
+        {p.leaveUsed.length > 0 && (
+          <p className="mt-2 text-xs text-ink-3">Paid leave used: {p.leaveUsed.map((u) => `${u.name} ${days(u.days)}`).join(', ')}</p>
+        )}
+      </section>
 
-      {p.loan && (
-        <section className="border-t border-line py-4 text-sm">
-          <p className="mb-2 text-xs text-ink-3">Loan / advance</p>
-          {p.loan.given.length > 0 && (
-            <ul className="mb-3 space-y-1 text-ink-2">
-              {p.loan.given.map((g, i) => (
-                <li key={i}>
-                  {label(g.type)} of PKR <span className="num">{money(g.amount)}</span> given on {date(g.date)}
-                  {g.note ? <span className="text-ink-3"> ({g.note})</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
-            <Item label="Owed before" value={money(p.loan.balanceBefore)} mono />
-            <Item label="Monthly installment" value={money(p.loan.installment)} mono />
-            <Item label="Taken this month" value={money(p.loan.deducted)} mono />
-            <Item label="Still owed" value={money(p.loan.balanceAfter)} mono />
-          </div>
-        </section>
-      )}
+      <section className="border-t border-line py-4 text-sm">
+        <p className="mb-2 text-xs font-medium text-ink-3">Income tax</p>
+        <div className="grid grid-cols-3 gap-x-8 gap-y-3 sm:grid-cols-6 print:grid-cols-6">
+          <Item label="Taxable this month" value={p.tax.taxable === null ? '—' : money(p.tax.taxable)} mono />
+          <Item label="Tax-free medical" value={money(p.tax.medicalExempt)} mono />
+          <Item label="Expected for year" value={tw ? money(tw.expectedYear) : '—'} mono />
+          <Item label="Tax for the year" value={tw ? money(tw.taxForYear) : '—'} mono />
+          <Item label="Cut before" value={tw ? money(tw.taxSoFar) : '—'} mono />
+          <Item label="Tax this month" value={money(p.tax.withheld)} mono />
+        </div>
+      </section>
+
+      <section className="border-t border-line py-4 text-sm">
+        <p className="mb-2 text-xs font-medium text-ink-3">Sales this month</p>
+        <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4 print:grid-cols-4">
+          <Item label="Sales closed" value={String(p.sales?.closer ?? 0)} mono />
+          <Item label="Closer incentive" value={money(p.sales?.closerIncentive ?? 0)} mono />
+          <Item label="Transfers sold" value={String(p.sales?.fronter ?? 0)} mono />
+          <Item label="Fronter incentive" value={money(p.sales?.fronterIncentive ?? 0)} mono />
+        </div>
+      </section>
+
+      <section className="border-t border-line py-4 text-sm">
+        <p className="mb-2 text-xs font-medium text-ink-3">Loan / advance</p>
+        {p.loan && p.loan.given.length > 0 && (
+          <ul className="mb-3 space-y-1 text-ink-2">
+            {p.loan.given.map((g, i) => (
+              <li key={i}>
+                {label(g.type)} of PKR <span className="num">{money(g.amount)}</span> given on {date(g.date)}
+                {g.note ? <span className="text-ink-3"> ({g.note})</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4 print:grid-cols-4">
+          <Item label="Owed before" value={money(p.loan?.balanceBefore ?? 0)} mono />
+          <Item label="Monthly installment" value={money(p.loan?.installment ?? 0)} mono />
+          <Item label="Taken this month" value={money(p.loan?.deducted ?? 0)} mono />
+          <Item label="Still owed" value={money(p.loan?.balanceAfter ?? 0)} mono />
+        </div>
+      </section>
 
       <section className="flex items-baseline gap-3 border-y-[3px] border-double border-ink/15 py-4">
         <span className="num w-4 text-xs text-ink-3">=</span>
@@ -212,7 +237,7 @@ function Item({ label: l, value, mono }: { label: string; value: string; mono?: 
   );
 }
 
-function Block({ code, title, total, lines, sign }: { code: string; title: string; total: number; lines: Payslip['lines']; sign?: string }) {
+function Block({ code, title, total, lines, sign }: { code: string; title: string; total: number; lines: Payslip['fullLines']; sign?: string }) {
   return (
     <div className="mb-4">
       <div className="flex items-baseline gap-3 border-b border-line pb-1.5">
@@ -227,8 +252,8 @@ function Block({ code, title, total, lines, sign }: { code: string; title: strin
         <p className="mt-1.5 pl-7 text-xs text-ink-3">None</p>
       ) : (
         <ul className="mt-1.5 space-y-1 pl-7">
-          {lines.map((l) => (
-            <li key={l.id} className="flex justify-between text-sm text-ink-2">
+          {lines.map((l, i) => (
+            <li key={`${l.component}-${i}`} className="flex justify-between text-sm text-ink-2">
               <span>{l.component}</span>
               <span className="num">{money(l.amount)}</span>
             </li>

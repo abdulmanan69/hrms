@@ -24,7 +24,7 @@ import { sendCsv, toCsv } from '../lib/csv.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { employeeNameSql, fullName } from '../services/people.js';
 import { getSetting, setSetting, type PayrollSettings } from '../services/settings.js';
-import { A_COMPONENTS, AUTO_C_COMPONENTS, overtimePay } from '../services/payrollEngine.js';
+import { A_COMPONENTS, AUTO_C_COMPONENTS, overtimePay, withStandardLines } from '../services/payrollEngine.js';
 import { BASIC_KEY, componentsOf, keyOf, legacyColumns, sectionAProblems, splitGross, type StructureComponent } from '../services/salaryComponents.js';
 import { ROLE_COMPONENT } from '../services/incentives.js';
 import { renderPayslipsPdf } from '../services/payslipPdf.js';
@@ -137,6 +137,16 @@ async function payslipDetail(req: FastifyRequest, id: number) {
     netTotal: row.p.netTotal,
     computedAt: row.p.computedAt,
     lines: lines.map((l) => ({ id: l.id, section: l.section, component: l.component, amount: l.amount, isManual: l.isManual })),
+    // every standard line, also the ones at zero: what the payslip page and the PDF list
+    fullLines: withStandardLines(lines),
+    attendance: snap.attendance ?? null,
+    leaveUsed: snap.leaveUsed ?? [],
+    tax: {
+      taxable: snap.taxable ?? null,
+      medicalExempt: snap.medicalExempt ?? 0,
+      withheld: lines.filter((l) => l.section === 'C' && l.component === 'Withholding tax').reduce((n, l) => n + l.amount, 0),
+      working: snap.taxWorking ?? null,
+    },
   };
 }
 
