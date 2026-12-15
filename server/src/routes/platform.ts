@@ -14,6 +14,7 @@ import { writeAudit } from '../lib/audit.js';
 import { invalidateAuthCache } from '../auth/session.js';
 import { setupCompany } from '../services/companySetup.js';
 import { loadDemoIntoCompany } from '../db/seedDemo.js';
+import { demoCounts, removeDemoFromCompany } from '../services/demoCleanup.js';
 import { getSetting, setSetting } from '../services/settings.js';
 
 function requireSuperAdmin(req: FastifyRequest): void {
@@ -103,6 +104,24 @@ export async function platformRoutes(app: FastifyInstance): Promise<void> {
     requireSuperAdmin(req);
     const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
     return loadDemoIntoCompany(id);
+  });
+
+  /** What removing the demo data would take away. Changes nothing. */
+  app.get('/companies/:id/demo', opts, async (req) => {
+    requireSuperAdmin(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    return demoCounts(id);
+  });
+
+  /**
+   * Removes the demo set from one company: the people marked "Demo data",
+   * their payslips, salaries, loans, leave and files, and the demo applicants.
+   * Real staff and their records stay. Cannot be undone.
+   */
+  app.delete('/companies/:id/demo', opts, async (req) => {
+    requireSuperAdmin(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    return removeDemoFromCompany(id, { userId: req.auth.userId, ip: req.ip });
   });
 
   app.patch('/companies/:id', opts, async (req) => {

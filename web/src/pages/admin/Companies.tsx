@@ -104,6 +104,16 @@ export function Companies() {
   );
 }
 
+interface DemoCounts {
+  employees: number;
+  candidates: number;
+  payslips: number;
+  runsRemoved: number;
+  runsKept: number;
+  realEmployees: number;
+  withSignIn: number;
+}
+
 function slugify(name: string): string {
   return name
     .toLowerCase()
@@ -208,11 +218,22 @@ function EditCompany({ company, onClose }: { company: Company; onClose: () => vo
     },
   });
   const own = company.id === user?.homeCompanyId;
+  const demo = useQuery({ queryKey: [...KEY, company.id, 'demo'], queryFn: () => api<DemoCounts>(`/platform/companies/${company.id}/demo`) });
+  const [removing, setRemoving] = useState(false);
+  const removeDemo = useMutation({
+    mutationFn: () => api<DemoCounts>(`/platform/companies/${company.id}/demo`, { method: 'DELETE' }),
+    onSuccess: (r) => {
+      toast(`Demo data removed from ${company.name}: ${r.employees} people, ${r.candidates} applicants`);
+      void qc.invalidateQueries();
+      onClose();
+    },
+  });
+  const d = demo.data;
 
   return (
     <>
       <Modal
-        open={!confirm}
+        open={!confirm && !removing}
         title={company.name}
         description={`Sign-in code ${company.slug}`}
         onClose={onClose}
@@ -255,8 +276,48 @@ function EditCompany({ company, onClose }: { company: Company; onClose: () => vo
               <dd className="num mt-1 text-lg">{company.users}</dd>
             </div>
           </dl>
+          {d && (d.employees > 0 || d.candidates > 0) && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-line p-4">
+              <div className="min-w-0">
+                <p className="text-sm text-ink">Demo data</p>
+                <p className="text-xs text-ink-3">
+                  {d.employees} demo people and {d.candidates} demo applicants are mixed in with {d.realEmployees} real staff
+                </p>
+              </div>
+              <button
+                className="btn-secondary shrink-0 text-bad"
+                onClick={() => {
+                  removeDemo.reset();
+                  setRemoving(true);
+                }}
+              >
+                Remove demo data
+              </button>
+            </div>
+          )}
         </div>
       </Modal>
+      <ConfirmModal
+        open={removing}
+        title={`Remove demo data from ${company.name}`}
+        confirmLabel="Remove demo data"
+        danger
+        busy={removeDemo.isPending}
+        onClose={() => setRemoving(false)}
+        onConfirm={() => removeDemo.mutate()}
+        body={
+          d ? (
+            <>
+              Removes {d.employees} demo people with their salaries, loans, leave, attendance and documents, {d.payslips} payslips,{' '}
+              {d.runsRemoved} payroll runs that hold demo people only, and {d.candidates} demo applicants with their applications and interviews.
+              {d.runsKept > 0 ? ` ${d.runsKept} payroll run${d.runsKept === 1 ? ' also holds' : 's also hold'} real people and stay${d.runsKept === 1 ? 's' : ''}, without the demo payslips.` : ''}{' '}
+              The {d.realEmployees} real staff are not touched. This cannot be undone.
+            </>
+          ) : null
+        }
+      >
+        <FormError message={removeDemo.error?.message} />
+      </ConfirmModal>
       <ConfirmModal
         open={confirm}
         title={`Disable ${company.name}`}
