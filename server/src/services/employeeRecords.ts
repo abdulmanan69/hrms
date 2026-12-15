@@ -508,6 +508,8 @@ export async function changeStatus(
   sipId: string,
   op: StatusOp,
   reason?: string | null,
+  /** activate although the CNIC copy or signed contract is not on file yet; the audit row says so */
+  withoutDocuments = false,
 ): Promise<Employee> {
   const before = await loadEmployee(tx, sipId);
   const name = fullName(before);
@@ -549,11 +551,11 @@ export async function changeStatus(
   }
 
   const missing = await activationBlockers(tx, sipId);
-  if (op === 'activate' && missing.length > 0) {
+  if (op === 'activate' && missing.length > 0 && !withoutDocuments) {
     throw new ConflictError(`${name} cannot go active yet. Missing: ${missing.join(', ')}`);
   }
   // Reactivation returns someone to active, or to pending when documents are now missing.
-  const status = missing.length === 0 ? 'active' : 'pending';
+  const status = missing.length === 0 || (op === 'activate' && withoutDocuments) ? 'active' : 'pending';
   const [after] = await tx
     .update(employees)
     .set({ status, deactivatedAt: null, updatedAt: new Date() })
@@ -564,7 +566,11 @@ export async function changeStatus(
     entity: 'employee',
     entityId: sipId,
     summary:
-      op === 'activate' ? `activated ${name}` : status === 'active' ? `reactivated ${name}` : `reactivated ${name} as pending (missing ${missing.join(', ')})`,
+      op === 'activate'
+        ? missing.length > 0
+          ? `activated ${name} without ${missing.join(', ')}${reason ? `: ${reason}` : ''}`
+          : `activated ${name}`
+        : status === 'active' ? `reactivated ${name}` : `reactivated ${name} as pending (missing ${missing.join(', ')})`,
     before: { status: before.status, deactivatedAt: before.deactivatedAt },
     after: { status: after.status, deactivatedAt: null, reason: reason ?? null },
   });

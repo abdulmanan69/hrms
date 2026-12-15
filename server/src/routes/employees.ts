@@ -378,9 +378,12 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
         sipIds: z.array(z.string().trim().min(1).max(30)).min(1, 'Pick at least one employee').max(200),
         action: z.enum(['activate', 'deactivate']),
         reason: z.string().trim().max(500).optional(),
+        /** activate people whose CNIC copy or signed contract is not uploaded yet; needs a reason */
+        withoutDocuments: z.boolean().optional(),
       })
       .superRefine((b, ctx) => {
         if (b.action === 'deactivate' && !b.reason) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'Give a reason for deactivating' });
+        if (b.withoutDocuments && !b.reason) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'Say why they are activated without documents' });
       })
       .parse(req.body);
     const results: Array<{ sipId: string; name: string | null; ok: boolean; status: string | null; message: string }> = [];
@@ -389,7 +392,7 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
         const after = await db.transaction(async (tx) => {
           const cur = await loadEmployee(tx, sipId);
           const op = body.action === 'deactivate' ? 'deactivate' : cur.status === 'inactive' ? 'reactivate' : 'activate';
-          return changeStatus(tx, req, sipId, op, body.reason ?? null);
+          return changeStatus(tx, req, sipId, op, body.reason ?? null, op === 'activate' && body.withoutDocuments === true);
         });
         results.push({
           sipId,
