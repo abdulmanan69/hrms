@@ -139,7 +139,7 @@ Many systems (a dialer, a door-access system, a ticket desk) know staff by their
 | `POST /connect/:system/suggest` `{ accounts: [{ externalId, fullName, context? }] }` | employees.view | Best name matches for unlinked accounts (nothing saved) |
 | `PUT /connect/:system/links` `{ links: [{ sipId, externalId, context? }] }` | employees.manage | Link accounts (bulk, up to 2,000) |
 | `DELETE /connect/:system/links` `{ externalId, context? }` | employees.manage | Unlink |
-| `POST /connect/:system/metrics` `{ items: [{ externalId \| sipId, metric, period, value, unit?, details? }] }` | metrics.write | Report figures per person: `period` is `YYYY-MM` or a date; the same person, metric and period replaces the value. Unknown accounts come back in `unknown` |
+| `POST /connect/:system/metrics` `{ accounts?: { system, context? }, window?: { from, to, months?, metrics? }, items: [{ externalId \| sipId, metric, period, value, unit?, details? }] }` | metrics.write | Report figures per person (below) |
 | `POST /connect/:system/sales` `{ context?, window?: { from, to }, accounts?: { system, context? }, items: [{ externalRef, saleDate, closer?, fronter?, closerSipId?, fronterSipId?, reference?, amount? }] }` | sales.write | Report sales (below) |
 | `GET /connect/:system/attendance/settings` | attendance.write | How shift days are cut: `{ timeZone, dayStartsAt }` |
 | `POST /connect/:system/attendance` `{ context?, accounts?, window: { from, to }, items: [{ account, day, firstAt, lastAt, calls, talkSec }] }` | attendance.write | Report dialer activity per person and shift day (below) |
@@ -168,6 +168,19 @@ The VICIdial QA platform has a ready-made kit using all of this: [integrations/v
 - **The answer** is `{ received, saved, unchanged, removed, locked, unknown }`.
 
 The CRM (crm.vertexpakistan.com) sends compliance-approved sales (`closed_won`) every hour as system `crm`, from the 1st of last month to today. This is `backend/utils/hrmsSync.js` in the CRM repo. These are the sales of record for incentives.
+
+### Figures (metrics)
+
+A figure is one number for one person, one metric name and one period, e.g. transfers on a day or a QA score for a month.
+
+- **Period:** `YYYY-MM-DD` for a day, `YYYY-MM` for a month. Days and months are stored as sent: the HRMS does not add days up into months, so send both if you want both.
+- **Sending again replaces.** The key is person + sending system + metric + period. There is no extra field in the key: for a figure per role, use two names, e.g. `sales_sold_closer` and `sales_sold_fronter`.
+- **Metric names:** lowercase letters, digits and underscores, 2 to 41 characters, starting with a letter.
+- **Who:** `externalId` is one account or a list of up to 10 candidates (a person with several accounts); the first that belongs to an employee counts. Send one item per person, not one per account. `accounts: { system: 'vicidial' }` says the ids are dialer users when another system sends them.
+- **Unknown accounts** are skipped and listed in `unknown`; the rest of the call is saved.
+- **Window (no zeros needed):** with `window`, figures from your system inside it that are not in `items` are removed. It covers daily figures from `from` to `to` (62 days at most), monthly figures for the months in `months`, and only the metric names in `metrics` (by default the names in `items`). Every item must be inside the window. Without `window` nothing is removed, so a figure that drops to nothing must be sent as `0`.
+- **Limits:** 1,000 items a call, `details` up to 4,000 characters of JSON, 1 MB a request.
+- **Answer:** `{ system, saved, removed, unknown }`.
 
 ## Event types
 

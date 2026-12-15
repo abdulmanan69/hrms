@@ -306,62 +306,126 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Figures per account and period, e.g. a monthly QA score from VICIdial.
    * Sending the same (account, metric, period) again replaces the value.
+   *
+   * `externalId` may be one account or a list of candidates (a person with
+   * several accounts): the first that belongs to an employee counts.
+   * `accounts` says which system those ids belong to when it is not the
+   * sender, e.g. a CRM sending VICIdial users: { system: 'vicidial' }.
+   *
+   * With `window`, this system's figures in it that are not in `items` are
+   * removed, so a sender need not send zeros: daily figures from `from` to
+   * `to`, monthly figures for `months`, and only the metric names in
+   * `window.metrics` (by default the names in `items`).
    */
   app.post('/:system/metrics', { preHandler: requirePermission('metrics.write') }, async (req) => {
     const { system } = systemParam.parse(req.params);
+    const isoDate = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 'Dates are YYYY-MM-DD');
+    const metricName = z.string().regex(/^[a-z][a-z0-9_]{1,40}$/, 'Metric names are lowercase_with_underscores');
     const body = z
       .object({
+        accounts: z.object({ system: systemParam.shape.system, context: contextStr }).optional(),
+        window: z
+          .object({
+            from: isoDate,
+            to: isoDate,
+            months: z.array(z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Months are YYYY-MM')).max(3).optional(),
+            metrics: z.array(metricName).min(1).max(50).optional(),
+          })
+          .optional(),
         items: z
           .array(
             z
               .object({
-                externalId: externalId.optional(),
+                externalId: z.union([externalId, z.array(externalId).min(1).max(10)]).optional(),
                 sipId: z.string().trim().min(1).optional(),
                 context: contextStr,
-                metric: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/, 'Metric names are lowercase_with_underscores'),
+                metric: metricName,
                 period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/, 'Period is YYYY-MM or YYYY-MM-DD'),
                 value: z.number().finite(),
                 unit: z.string().trim().max(20).optional(),
                 details: z.record(z.unknown()).optional(),
               })
-              .refine((i) => i.externalId || i.sipId, 'Each item needs externalId or sipId'),
+              .refine((i) => i.externalId || i.sipId, 'Each item needs externalId or sipId')
+              .refine((i) => !i.details || JSON.stringify(i.details).length <= 4000, 'details is at most 4,000 characters of JSON'),
           )
-          .min(1)
           .max(1000),
       })
+      .refine((b) => b.items.length > 0 || b.window, 'Send at least one item, or a window to clear')
       .parse(req.body);
+    const w = body.window;
+    const inWindow = (period: string) => (period.length === 7 ? (w?.months ?? []).includes(period) : !!w && period >= w.from && period <= w.to);
+    if (w) {
+      if (w.from > w.to) throw new ValidationError('window.from is after window.to');
+      if ((Date.parse(w.to) - Date.parse(w.from)) / 86_400_000 > 62) throw new ValidationError('A window covers at most 62 days');
+      const outside = body.items.find((i) => !inWindow(i.period));
+      if (outside) throw new ValidationError(`A figure (${outside.metric} ${outside.period}) is outside the window`);
+    }
 
-    // accounts → people, per context (links first, then SIP ID = account)
+    // accounts → people, per context (links first, then SIP ID = account).
+    // A list of candidates is one person's several accounts: the first that
+    // belongs to an employee counts.
+    const list = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+    const ctxOf = (i: { context: string }) => (body.accounts ? body.accounts.context : i.context);
     const sipOfAccount = new Map<string, string>();
-    for (const ctx of new Set(body.items.filter((i) => i.externalId).map((i) => i.context))) {
-      const ext = [...new Set(body.items.filter((i) => i.externalId && i.context === ctx).map((i) => i.externalId!))];
-      for (const [acc, sip] of await accountSips(system, ctx, ext)) sipOfAccount.set(`${ctx} ${acc}`, sip);
+    for (const ctx of new Set(body.items.filter((i) => i.externalId).map(ctxOf))) {
+      const ext = [...new Set(body.items.filter((i) => i.externalId && ctxOf(i) === ctx).flatMap((i) => list(i.externalId)))];
+      for (const [acc, sip] of await accountSips(body.accounts?.system ?? system, ctx, ext)) sipOfAccount.set(`${ctx} ${acc}`, sip);
     }
     const sipsGiven = [...new Set(body.items.filter((i) => i.sipId).map((i) => i.sipId!))];
     const knownSips = new Set(
       sipsGiven.length ? (await db.select({ sipId: employees.sipId }).from(employees).where(inArray(employees.sipId, sipsGiven))).map((e) => e.sipId) : [],
     );
 
-    let saved = 0;
+    // One figure per person, metric and period: when a call has two, the later one stays.
+    type Want = { sipId: string; metric: string; period: string; value: number; unit: string | null; details: Record<string, unknown> | null };
+    const wanted = new Map<string, Want>();
     const unknown: string[] = [];
     for (const i of body.items) {
+      const candidates = list(i.externalId);
       const sipId = i.sipId
         ? knownSips.has(i.sipId)
           ? i.sipId
           : null
-        : sipOfAccount.get(`${i.context} ${i.externalId}`) ?? null;
+        : candidates.map((c) => sipOfAccount.get(`${ctxOf(i)} ${c}`)).find((x) => !!x) ?? null;
       if (!sipId) {
-        unknown.push(i.externalId ?? i.sipId!);
+        unknown.push(i.sipId ?? candidates.join('|'));
         continue;
       }
+      wanted.set(`${sipId} ${i.metric} ${i.period}`, { sipId, metric: i.metric, period: i.period, value: i.value, unit: i.unit ?? null, details: i.details ?? null });
+    }
+
+    let saved = 0;
+    for (const v of wanted.values()) {
       await db
         .insert(employeeMetrics)
-        .values({ sipId, source: system, metric: i.metric, period: i.period, value: i.value, unit: i.unit ?? null, details: i.details ?? null })
+        .values({ sipId: v.sipId, source: system, metric: v.metric, period: v.period, value: v.value, unit: v.unit, details: v.details })
         .onConflictDoUpdate({
           target: [employeeMetrics.companyId, employeeMetrics.sipId, employeeMetrics.source, employeeMetrics.metric, employeeMetrics.period],
-          set: { value: i.value, unit: i.unit ?? null, details: i.details ?? null, updatedAt: new Date() },
+          set: { value: v.value, unit: v.unit, details: v.details, updatedAt: new Date() },
         });
       saved++;
+    }
+
+    // The window is replaced: this system's figures in it that were not sent
+    // again are gone in the source (a sale cancelled, a transfer re-credited).
+    let removed = 0;
+    if (w) {
+      const names = w.metrics ?? [...new Set(body.items.map((i) => i.metric))];
+      if (names.length) {
+        const stored = await db
+          .select({ id: employeeMetrics.id, sipId: employeeMetrics.sipId, metric: employeeMetrics.metric, period: employeeMetrics.period })
+          .from(employeeMetrics)
+          .where(
+            and(
+              eq(employeeMetrics.source, system),
+              inArray(employeeMetrics.metric, names),
+              or(and(gte(employeeMetrics.period, w.from), lte(employeeMetrics.period, w.to)), inArray(employeeMetrics.period, w.months?.length ? w.months : [''])),
+            ),
+          );
+        const gone = stored.filter((r) => inWindow(r.period) && !wanted.has(`${r.sipId} ${r.metric} ${r.period}`)).map((r) => r.id);
+        if (gone.length) await db.delete(employeeMetrics).where(inArray(employeeMetrics.id, gone));
+        removed = gone.length;
+      }
     }
     if (saved) {
       const metrics = [...new Set(body.items.map((i) => i.metric))].join(', ');
@@ -372,7 +436,7 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
         summary: `received ${saved} ${metrics} figure${saved === 1 ? '' : 's'} from ${label(system)}`,
       });
     }
-    return { system, saved, unknown: [...new Set(unknown)] };
+    return { system, saved, removed, unknown: [...new Set(unknown)] };
   });
 
   /**
