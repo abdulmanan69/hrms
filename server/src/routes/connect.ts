@@ -542,7 +542,7 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
           eq(sales.context, ctx),
           w
             ? or(refs.length ? inArray(sales.externalRef, refs) : undefined, and(gte(sales.saleDate, w.from), lte(sales.saleDate, w.to)))
-            : inArray(sales.externalRef, refs.length ? refs : ['\u0000']),
+            : refs.length ? inArray(sales.externalRef, refs) : sql`false`,
         ),
       );
     const stored = new Map(existing.map((e) => [`${e.externalRef}\u0000${e.role}`, e]));
