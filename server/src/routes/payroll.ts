@@ -19,13 +19,13 @@ import {
 import { can, requirePermission, requireSelf } from '../auth/plugin.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { writeAudit } from '../lib/audit.js';
-import { isISODate, isMonth, todayISO } from '../lib/dates.js';
+import { isISODate, isMonth, monthBounds, todayISO } from '../lib/dates.js';
 import { sendCsv, toCsv } from '../lib/csv.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { employeeNameSql, fullName } from '../services/people.js';
 import { getSetting, setSetting, type PayrollSettings } from '../services/settings.js';
-import { A_COMPONENTS, AUTO_C_COMPONENTS } from '../services/payrollEngine.js';
-import { BASIC_KEY, keyOf, legacyColumns, sectionAProblems, splitGross, type StructureComponent } from '../services/salaryComponents.js';
+import { A_COMPONENTS, AUTO_C_COMPONENTS, overtimePay } from '../services/payrollEngine.js';
+import { BASIC_KEY, componentsOf, keyOf, legacyColumns, sectionAProblems, splitGross, type StructureComponent } from '../services/salaryComponents.js';
 import { ROLE_COMPONENT } from '../services/incentives.js';
 import { renderPayslipsPdf } from '../services/payslipPdf.js';
 import type { FastifyReply } from 'fastify';
@@ -223,6 +223,9 @@ const settingsSchema = z
         lateCutDays: z.number().min(0).max(5),
       })
       .default({ enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 }),
+    overtime: z
+      .object({ multiplier: z.number().min(1).max(5), hoursPerDay: z.number().min(1).max(24), base: z.enum(['gross', 'basic']) })
+      .default({ multiplier: 2, hoursPerDay: 8, base: 'gross' }),
   })
   .superRefine((s, ctx) => {
     const slabs = s.whtSlabs;
@@ -560,11 +563,33 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
     return sendPdf(reply, `payslips-${run.periodMonth}.pdf`, pdf, true);
   });
 
-  const lineBody = z.object({
-    section: z.enum(['B', 'C']),
-    component: z.string().trim().min(1).max(60),
-    amount: money.refine((n) => n > 0, 'Enter an amount above 0'),
-  });
+  const lineBody = z
+    .object({
+      section: z.enum(['B', 'C']),
+      component: z.string().trim().min(1).max(60),
+      amount: money.refine((n) => n > 0, 'Enter an amount above 0').optional(),
+      /** overtime hours: the amount is worked out from the person's pay and the overtime rule */
+      hours: z.number().min(0.25).max(400).optional(),
+    })
+    .refine((b) => b.amount !== undefined || (b.section === 'B' && b.hours !== undefined), { path: ['amount'], message: 'Enter an amount above 0' });
+
+  /** Overtime for `hours` at this person's pay in the run's month. */
+  async function overtimeFor(tx: DbOrTx, run: Run, sipId: string, hours: number): Promise<number> {
+    const rules = await getSetting(tx, 'payroll');
+    const { end } = monthBounds(run.periodMonth);
+    const [latest] = await tx
+      .select()
+      .from(salaryStructures)
+      .where(and(eq(salaryStructures.sipId, sipId), lte(salaryStructures.effectiveFrom, end)))
+      .orderBy(desc(salaryStructures.effectiveFrom))
+      .limit(1);
+    if (!latest) throw new ValidationError('This person has no salary to work overtime out from');
+    const base = rules.overtime.base === 'basic' ? (componentsOf(latest).find((c) => c.key === BASIC_KEY)?.amount ?? 0) : latest.grossSalary;
+    const days = rules.prorationBasis === 'working' ? run.workingDays : run.daysOfMonth;
+    const amount = overtimePay(hours, base, days, rules.overtime);
+    if (amount <= 0) throw new ValidationError('Overtime came to nothing. Check the salary and the overtime rule');
+    return amount;
+  }
 
   async function draftPayslip(tx: DbOrTx, payslipId: number) {
     const [p] = await tx.select().from(payslips).where(eq(payslips.id, payslipId));
@@ -598,9 +623,14 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
     await db.transaction(async (tx) => {
       const { p, run } = await draftPayslip(tx, id);
       const [{ n }] = await tx.select({ n: count() }).from(payslipLines).where(eq(payslipLines.payslipId, id));
+      const byHours = body.section === 'B' && body.hours !== undefined;
+      const amount = byHours ? await overtimeFor(tx, run, p.sipId, body.hours!) : body.amount!;
+      const component = byHours ? `${body.component} (${body.hours} h)` : body.component;
+      body.amount = amount;
+      body.component = component;
       const [line] = await tx
         .insert(payslipLines)
-        .values({ payslipId: id, section: body.section, component: body.component, amount: body.amount, isManual: true, sortOrder: 100 + n })
+        .values({ payslipId: id, section: body.section, component, amount, isManual: true, sortOrder: 100 + n })
         .returning();
       await recomputeOne(tx, run, p.sipId);
       const name = (p.snapshot as PayslipSnapshot).name;

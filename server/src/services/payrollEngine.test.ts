@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annualTax, computePayslip, medicalExemption, monthsToTaxYearEnd, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
+import { annualTax, computePayslip, medicalExemption, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
 import { DEFAULT_SETTINGS, type PayrollSettings } from './settings.js';
 
 function structure(id: number, effectiveFrom: string, parts: Partial<EngineStructure>): EngineStructure {
@@ -319,5 +319,14 @@ describe('attendance cuts', () => {
     const r = computePayslip(input({ structures: [s], settings: on, attendance: { absent: 40, halfDays: 0, lates: 0 } }));
     expect(cut(r, 'Absent days')).toBe(62_000);
     expect(r.net).toBe(0);
+  });
+});
+
+describe('overtime', () => {
+  it('pays hours at twice the ordinary hourly rate', () => {
+    // 62,000 in a 31-day month, 8-hour day: 250 an hour, 500 for overtime
+    expect(overtimePay(10, 62_000, 31, { multiplier: 2, hoursPerDay: 8, base: 'gross' })).toBe(5_000);
+    expect(overtimePay(1.5, 62_000, 31, { multiplier: 1.5, hoursPerDay: 8, base: 'gross' })).toBe(563);
+    expect(overtimePay(0, 62_000, 31, { multiplier: 2, hoursPerDay: 8, base: 'gross' })).toBe(0);
   });
 });

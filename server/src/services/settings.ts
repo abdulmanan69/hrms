@@ -36,6 +36,17 @@ export interface PayrollSettings {
   medicalExemptPercentOfBasic: number;
   /** pay cut for attendance, worked out from the attendance sheet */
   attendance: AttendanceCutRules;
+  /** how an hour of overtime is paid, when hours are entered on a payslip */
+  overtime: OvertimeRules;
+}
+
+export interface OvertimeRules {
+  /** times the ordinary hourly rate; the law's rate is 2 */
+  multiplier: number;
+  /** hours in a normal working day, to turn a day's pay into an hourly rate */
+  hoursPerDay: number;
+  /** what the hourly rate is taken from */
+  base: 'gross' | 'basic';
 }
 
 export interface AttendanceCutRules {
@@ -103,6 +114,7 @@ export const DEFAULT_SETTINGS = {
     medicalExemptPercentOfBasic: 10,
     // off until HR has checked the attendance sheet is right for everyone
     attendance: { enabled: false, absentDays: 1, halfDayDays: 0.5, latesPerCut: 3, lateCutDays: 1 },
+    overtime: { multiplier: 2, hoursPerDay: 8, base: 'gross' },
   } satisfies PayrollSettings as PayrollSettings,
   leave: { weekendDays: [0, 6], holidays: [] } satisfies LeaveSettings as LeaveSettings,
   // no slabs = no incentive until HR sets the rates

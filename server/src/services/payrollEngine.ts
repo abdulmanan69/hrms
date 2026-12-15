@@ -201,6 +201,15 @@ export function medicalExemption(medical: number, basic: number, percent: number
   return Math.min(medical, Math.round((basic * percent) / 100));
 }
 
+/**
+ * Pay for overtime hours: the month's pay ÷ days of the month ÷ hours in a
+ * day gives the ordinary hourly rate; overtime is that times the multiplier.
+ */
+export function overtimePay(hours: number, monthlyBase: number, daysOfMonth: number, rules: PayrollSettings['overtime']): number {
+  if (hours <= 0 || monthlyBase <= 0 || daysOfMonth <= 0 || rules.hoursPerDay <= 0) return 0;
+  return Math.round((monthlyBase / daysOfMonth / rules.hoursPerDay) * rules.multiplier * hours);
+}
+
 export function computePayslip(input: EngineInput): EngineResult {
   const { month, settings } = input;
   const { start, end } = monthBounds(month);

@@ -473,12 +473,20 @@ function LineModal({
     if (usual && !line) setAmount(String(usual));
   };
   const component = choice === '__custom' ? custom.trim() : choice;
+  // overtime is entered as hours; the amount comes from the person's pay and the overtime rule
+  const rules = useQuery({ queryKey: ['payroll', 'rules'], queryFn: payrollApi.rules });
+  const [hours, setHours] = useState('');
+  const [byHours, setByHours] = useState(true);
+  const overtime = !line && section === 'B' && component.toLowerCase() === 'overtime' && byHours;
+  const ready = overtime ? Number(hours) > 0 : !!Number(amount);
 
   const save = useMutation({
     mutationFn: () =>
       line
         ? payrollApi.updateLine(payslipId, line.id, { component, amount: Number(amount) })
-        : payrollApi.addLine(payslipId, { section, component, amount: Number(amount) }),
+        : overtime
+          ? payrollApi.addLine(payslipId, { section, component, hours: Number(hours) })
+          : payrollApi.addLine(payslipId, { section, component, amount: Number(amount) }),
     onSuccess: (p) => {
       onSaved(p);
       toast(line ? 'Line updated' : section === 'B' ? 'Addition added' : 'Deduction added');
@@ -496,7 +504,7 @@ function LineModal({
           <button className="btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={!component || !Number(amount) || save.isPending} onClick={() => save.mutate()}>
+          <button className="btn-primary" disabled={!component || !ready || save.isPending} onClick={() => save.mutate()}>
             Save
           </button>
         </>
@@ -519,9 +527,27 @@ function LineModal({
             <input className="input" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={section === 'B' ? 'Night shift allowance' : 'Salary advance recovery'} autoFocus />
           </Field>
         )}
-        <Field label="Amount, PKR" hint={section === 'B' ? 'Added on top of gross earned; counts toward withholding tax' : 'Taken off after the statutory deductions'}>
-          <MoneyInput value={amount} onChange={setAmount} />
-        </Field>
+        {overtime ? (
+          <Field
+            label="Overtime hours"
+            hint={
+              rules.data
+                ? `Paid at ${rules.data.overtime?.multiplier ?? 2} times the hourly rate: monthly ${rules.data.overtime?.base ?? 'gross'} ÷ days of the month ÷ ${rules.data.overtime?.hoursPerDay ?? 8} hours`
+                : undefined
+            }
+          >
+            <input className="input num text-right" inputMode="decimal" autoFocus value={hours} onChange={(e) => setHours(e.target.value.replace(/[^\d.]/g, ''))} />
+          </Field>
+        ) : (
+          <Field label="Amount, PKR" hint={section === 'B' ? 'Added on top of gross earned; counts toward withholding tax' : 'Taken off after the statutory deductions'}>
+            <MoneyInput value={amount} onChange={setAmount} />
+          </Field>
+        )}
+        {!line && section === 'B' && component.toLowerCase() === 'overtime' && (
+          <button type="button" className="text-sm text-brand hover:underline" onClick={() => setByHours((v) => !v)}>
+            {byHours ? 'Type an amount instead' : 'Enter hours instead'}
+          </button>
+        )}
         {section === 'C' && <Tag tone="neutral">PF, EOBI, withholding tax and loan installments are computed</Tag>}
         <FormError message={save.error?.message} />
       </div>

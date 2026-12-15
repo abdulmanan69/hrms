@@ -32,6 +32,10 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
   const [halfDayDays, setHalfDayDays] = useState(String(a0.halfDayDays));
   const [latesPerCut, setLatesPerCut] = useState(String(a0.latesPerCut));
   const [lateCutDays, setLateCutDays] = useState(String(a0.lateCutDays));
+  const o0 = rules.overtime ?? { multiplier: 2, hoursPerDay: 8, base: 'gross' as const };
+  const [otTimes, setOtTimes] = useState(String(o0.multiplier));
+  const [otHours, setOtHours] = useState(String(o0.hoursPerDay));
+  const [otBase, setOtBase] = useState(o0.base);
   const decimal = (set: (v: string) => void) => (e: { target: { value: string } }) => set(e.target.value.replace(/[^\d.]/g, ''));
 
   useEffect(() => {
@@ -62,6 +66,7 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
           latesPerCut: Math.round(Number(latesPerCut || 0)),
           lateCutDays: Number(lateCutDays || 0),
         },
+        overtime: { multiplier: Number(otTimes || 2), hoursPerDay: Number(otHours || 8), base: otBase },
       }),
     onSuccess: () => {
       toast('Payroll rules saved');
@@ -238,6 +243,36 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
               only judged when a shift start time is set in the attendance rules.
             </p>
           )}
+        </div>
+
+        <div className="card xl:col-span-3">
+          <div className="card-head">
+            <div>
+              <p className="card-title">Overtime</p>
+              <p className="text-xs text-ink-3">
+                Used when overtime hours are entered on a payslip: Additions, Overtime, then the hours. Nothing is paid until hours are entered
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-4 px-5 pb-5 sm:grid-cols-3">
+            <Field label="Overtime rate, times the hourly rate" hint="The law's rate is 2">
+              <input className="input num text-right" inputMode="decimal" value={otTimes} onChange={decimal(setOtTimes)} />
+            </Field>
+            <Field label="Hours in a working day" hint="Hourly rate = a day's pay ÷ these hours">
+              <input className="input num text-right" inputMode="decimal" value={otHours} onChange={decimal(setOtHours)} />
+            </Field>
+            <div>
+              <span className="mb-1.5 block text-sm text-ink-2">Hourly rate is taken from</span>
+              <Segmented
+                value={otBase}
+                onChange={setOtBase}
+                options={[
+                  { value: 'gross', label: 'Gross salary' },
+                  { value: 'basic', label: 'Basic only' },
+                ]}
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>

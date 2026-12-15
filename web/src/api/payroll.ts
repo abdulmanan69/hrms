@@ -260,6 +260,7 @@ export interface PayrollRules {
   taxMethod: 'yearly' | 'monthly';
   medicalExemptPercentOfBasic: number;
   attendance: AttendanceCutRules;
+  overtime: { multiplier: number; hoursPerDay: number; base: 'gross' | 'basic' };
   weekendDays?: number[];
 }
 export interface AttendanceCutRules {
@@ -307,7 +308,7 @@ export const payrollApi = {
   payslipPdfUrl: (id: number, download = true) => downloadUrl(`/payroll/payslips/${id}/pdf`, download ? { download: 1 } : undefined),
 
   payslip: (id: number) => api<Payslip>(`/payroll/payslips/${id}`),
-  addLine: (id: number, body: { section: 'B' | 'C'; component: string; amount: number }) =>
+  addLine: (id: number, body: { section: 'B' | 'C'; component: string; amount?: number; hours?: number }) =>
     api<Payslip>(`/payroll/payslips/${id}/lines`, { method: 'POST', body }),
   updateLine: (id: number, lineId: number, body: { component?: string; amount?: number }) =>
     api<Payslip>(`/payroll/payslips/${id}/lines/${lineId}`, { method: 'PATCH', body }),
