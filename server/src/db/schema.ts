@@ -105,6 +105,7 @@ export interface InterviewDecision {
   joiningDate?: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  stipend?: number | null;
   nextStep: (typeof DECISION_NEXT_STEPS)[number] | null;
   by: number | null;
   byName: string | null;
@@ -428,6 +429,8 @@ export interface ApplicationOffer {
   /** the training period, when there is one; the end is optional */
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  /** PKR a month paid in place of the salary while the training lasts; none = the salary is paid from the start */
+  stipend?: number | null;
   /** the terms the candidate reads and signs under */
   terms: string;
   madeBy: number | null;

@@ -133,6 +133,7 @@ export function Offer() {
           {o.trainingStart && (
             <Line label="Training" value={o.trainingEnd && o.trainingEnd !== o.trainingStart ? `${date(o.trainingStart)} to ${date(o.trainingEnd)}` : date(o.trainingStart)} />
           )}
+          {o.trainingStart && o.stipend ? <Line label="Stipend during training" value={`PKR ${money(o.stipend)} a month`} note="Paid in place of the salary for the training days" /> : null}
         </dl>
         <h2 className="mt-5 text-sm font-medium">Terms</h2>
         <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink-2">{o.terms}</p>

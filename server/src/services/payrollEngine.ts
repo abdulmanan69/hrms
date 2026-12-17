@@ -161,7 +161,7 @@ export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', '
  * reader sees what was looked at and not only what was paid or cut.
  */
 export const STANDARD_LINES: Record<'A' | 'B' | 'C', readonly string[]> = {
-  A: ['Basic', 'House rent', 'Medical'],
+  A: ['Basic', 'House rent', 'Medical', 'Stipend'],
   B: ['Sales incentive', 'Fronter incentive', 'Overtime', 'Bonus', 'Arrears', 'Traveling allowance'],
   C: ['Withholding tax', 'Provident fund', 'EOBI', 'Absent days', 'Half days', 'Late arrivals', 'Loan / advance'],
 };
@@ -335,7 +335,8 @@ export function computePayslip(input: EngineInput): EngineResult {
   const basic = grossA - others.reduce((n, l) => n + l.amount, 0);
   const lines: EngineLine[] = [];
   let order = 0;
-  if (grossA !== 0 || basic !== 0) lines.push({ section: 'A', component: 'Basic', amount: basic, isManual: false, sortOrder: order++ });
+  // a month paid only as a training stipend has no Basic
+  if (basic !== 0) lines.push({ section: 'A', component: 'Basic', amount: basic, isManual: false, sortOrder: order++ });
   for (const o of others) if (o.amount !== 0) lines.push({ section: 'A', ...o, isManual: false, sortOrder: order++ });
 
   /* B: computed additions, then manual ---------------------------------- */

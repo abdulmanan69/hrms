@@ -43,9 +43,10 @@ export const offerFields = {
   joiningDate: optDate,
   trainingStart: optDate,
   trainingEnd: optDate,
+  stipend: z.preprocess((v) => (v === '' || v === 0 ? null : v), z.number().int('must be a whole number of rupees').min(100, 'looks too low for a monthly stipend').max(100_000_000).nullable().optional()),
   terms: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), z.string().trim().max(4000).nullable().optional()),
 };
-export type OfferInput = { amount: number; joiningDate?: string | null; trainingStart?: string | null; trainingEnd?: string | null; terms?: string | null };
+export type OfferInput = { amount: number; joiningDate?: string | null; trainingStart?: string | null; trainingEnd?: string | null; stipend?: number | null; terms?: string | null };
 
 /** Is this user on the panel of an interview for the application? */
 export async function isInterviewerOf(tx: Tx | typeof db, applicationId: number, userId: number): Promise<boolean> {
@@ -71,11 +72,16 @@ export async function makeOffer(tx: Tx, req: FastifyRequest, current: AppRow, ca
   const trainingStart = input.trainingStart !== undefined ? input.trainingStart : (current.offer?.trainingStart ?? null);
   const trainingEnd = trainingStart ? (input.trainingEnd !== undefined ? input.trainingEnd : (current.offer?.trainingEnd ?? null)) : null;
   if (trainingStart && trainingEnd && trainingEnd < trainingStart) throw new ValidationError('The training cannot end before it starts');
+  // the stipend belongs to the training: without training dates there is none
+  const stipend = trainingStart ? (input.stipend !== undefined ? (input.stipend ?? null) : (current.offer?.stipend ?? null)) : null;
+  if (input.stipend && !trainingStart) throw new ValidationError('Enter the training dates the stipend is paid for');
+  if (stipend && stipend > input.amount) throw new ValidationError('The training stipend is higher than the salary offered');
   const offer: ApplicationOffer = {
     amount: input.amount,
     joiningDate: input.joiningDate ?? null,
     trainingStart,
     trainingEnd,
+    stipend,
     terms,
     madeBy: req.auth.userId,
     madeByName: req.auth.name ?? null,
@@ -102,8 +108,8 @@ export async function makeOffer(tx: Tx, req: FastifyRequest, current: AppRow, ca
       entity: 'application',
       entityId: current.id,
       summary: `${changing ? 'changed the offer' : 'set the offer'} to ${fullName(cand)}: ${line}`,
-      before: { amount: current.offer?.amount ?? null, joiningDate: current.offer?.joiningDate ?? null },
-      after: { amount: offer.amount, joiningDate: offer.joiningDate },
+      before: { amount: current.offer?.amount ?? null, joiningDate: current.offer?.joiningDate ?? null, stipend: current.offer?.stipend ?? null },
+      after: { amount: offer.amount, joiningDate: offer.joiningDate, stipend: offer.stipend ?? null },
     });
   }
   const who = await userIdsWithPermission(tx, 'recruitment.manage');
@@ -203,6 +209,7 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
       joiningDate: offer.joiningDate,
       trainingStart: offer.trainingStart ?? null,
       trainingEnd: offer.trainingEnd ?? null,
+      stipend: offer.stipend ?? null,
       terms: offer.terms,
       offeredOn: offer.madeAt,
       state: stateOf(a),
@@ -269,6 +276,7 @@ export async function publicOfferRoutes(app: FastifyInstance): Promise<void> {
             joiningDate: offer.joiningDate,
             trainingStart: offer.trainingStart ?? null,
             trainingEnd: offer.trainingEnd ?? null,
+            stipend: offer.stipend ?? null,
             terms: offer.terms,
             offeredBy: offer.madeByName,
             offeredOn: offer.madeAt.slice(0, 10),

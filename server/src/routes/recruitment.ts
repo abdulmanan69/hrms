@@ -31,6 +31,7 @@ import {
   employees,
   interviews,
   roles,
+  salaryStructures,
   stageHistory,
   users,
 } from '../db/schema.js';
@@ -42,6 +43,8 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { config } from '../config.js';
 import { activationBlockers, createEmployee } from '../services/employees.js';
+import { offerSalaryRows, rowValues } from '../services/offerSalary.js';
+import { getSetting } from '../services/settings.js';
 import { checkReferences, type EmployeeInput } from '../services/employeeRecords.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
 import { elsewhereLine, recordsElsewhere, recordsHere } from '../services/elsewhere.js';
@@ -960,6 +963,19 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
           });
         }
       }
+      // an offer with a training stipend sets the pay: the stipend for the training, then the salary
+      const payRows = current.offer ? offerSalaryRows(current.offer, body.dateOfJoining, (await getSetting(tx, 'salaryComponents')).sectionA) : [];
+      for (const r of payRows) {
+        await tx.insert(salaryStructures).values({ sipId: emp.sipId, ...rowValues(r), createdBy: req.auth.userId });
+      }
+      if (payRows.length) {
+        await writeAudit(tx, req, {
+          action: 'create',
+          entity: 'salary_structure',
+          entityId: emp.sipId,
+          summary: `set the pay of ${fullName(cand)} from the offer: ${payRows.map((r) => `PKR ${r.grossSalary} a month from ${r.effectiveFrom}${r.statutory ? '' : ' (training stipend)'}`).join(', then ')}`,
+        });
+      }
       // and the offer letter they signed online: it is the signed contract
       await attachSignedOffer(tx, emp.sipId, cand.id, current.offer?.documentId ?? null, req.auth.userId);
       const stillMissing = (await activationBlockers(tx, emp.sipId)).join(' and ');
@@ -1141,6 +1157,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
             joiningDate: optDate,
             trainingStart: optDate,
             trainingEnd: optDate,
+            stipend: offerFields.stipend,
             nextStep: z.enum(DECISION_NEXT_STEPS).nullable().optional(),
           })
           .optional(),
@@ -1150,12 +1167,13 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       if (!body.decision.proposedSalary) throw new ValidationError('Enter the proposed salary for a selected candidate');
       const d = body.decision;
       if (d.trainingEnd && !d.trainingStart) throw new ValidationError('Enter the training start date as well');
+      if (d.stipend && !d.trainingStart) throw new ValidationError('Enter the training dates the stipend is paid for');
       if (d.trainingStart && d.trainingEnd && d.trainingEnd < d.trainingStart) throw new ValidationError('The training cannot end before it starts');
       // no training dates here keeps what HR already set on the offer; HR clears them on the offer itself
       body.offer = {
         amount: body.decision.proposedSalary,
         joiningDate: d.joiningDate ?? null,
-        ...(d.trainingStart ? { trainingStart: d.trainingStart, trainingEnd: d.trainingEnd ?? null } : {}),
+        ...(d.trainingStart ? { trainingStart: d.trainingStart, trainingEnd: d.trainingEnd ?? null, stipend: d.stipend ?? null } : {}),
       };
     }
     if (body.decision?.status === 'rejected') body.reject = { reason: body.decision.reason ?? null };
@@ -1179,6 +1197,7 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
             joiningDate: decided.status === 'selected' ? (decided.joiningDate ?? null) : null,
             trainingStart: decided.status === 'selected' ? (decided.trainingStart ?? null) : null,
             trainingEnd: decided.status === 'selected' && decided.trainingStart ? (decided.trainingEnd ?? null) : null,
+            stipend: decided.status === 'selected' && decided.trainingStart ? (decided.stipend ?? null) : null,
             nextStep: decided.nextStep ?? null,
             by: req.auth.userId,
             byName: req.auth.name ?? null,
@@ -1215,7 +1234,9 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         application.offer.amount === offerInput?.amount &&
         (application.offer.joiningDate ?? null) === (offerInput?.joiningDate ?? null) &&
         (offerInput?.trainingStart === undefined ||
-          ((application.offer.trainingStart ?? null) === (offerInput.trainingStart ?? null) && (application.offer.trainingEnd ?? null) === (offerInput.trainingEnd ?? null)));
+          ((application.offer.trainingStart ?? null) === (offerInput.trainingStart ?? null) &&
+            (application.offer.trainingEnd ?? null) === (offerInput.trainingEnd ?? null) &&
+            (application.offer.stipend ?? null) === (offerInput.stipend ?? null)));
       if (offerInput && !sameOffer) application = await makeOffer(tx, req, application, cand, offerInput);
       if (rejectInput && application.status !== 'rejected') {
         application = await rejectApplication(tx, req, application, cand, rejectInput.reason ?? null);

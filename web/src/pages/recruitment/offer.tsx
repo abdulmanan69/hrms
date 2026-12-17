@@ -20,6 +20,7 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
   const [joining, setJoining] = useState('');
   const [trainFrom, setTrainFrom] = useState('');
   const [trainTo, setTrainTo] = useState('');
+  const [stipend, setStipend] = useState('');
   const [terms, setTerms] = useState('');
   const [saveTerms, setSaveTerms] = useState(false);
   const changing = !!application?.offer;
@@ -31,6 +32,7 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
     setJoining(application?.offer?.joiningDate ?? '');
     setTrainFrom(application?.offer?.trainingStart ?? '');
     setTrainTo(application?.offer?.trainingEnd ?? '');
+    setStipend(application?.offer?.stipend ? money(application.offer.stipend) : '');
     setTerms(application?.offer?.terms ?? '');
     setSaveTerms(false);
     // only when the dialog opens
@@ -45,13 +47,17 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
     mutationFn: () => {
       const n = Number(amount.replace(/[^\d]/g, ''));
       if (!n) throw new Error('Enter the monthly salary to offer');
+      const st = Number(stipend.replace(/[^\d]/g, ''));
       if (trainTo && !trainFrom) throw new Error('Pick the day the training starts');
+      if (st && !trainFrom) throw new Error('Enter the training dates the stipend is paid for');
+      if (st > n) throw new Error('The training stipend is higher than the salary');
       if (trainFrom && trainTo && trainTo < trainFrom) throw new Error('The training cannot end before it starts');
       return recruitmentApi.makeOffer(application!.id, {
         amount: n,
         joiningDate: joining || null,
         trainingStart: trainFrom || null,
         trainingEnd: trainFrom ? trainTo || null : null,
+        stipend: trainFrom && st ? st : null,
         terms: terms.trim() || null,
         saveTerms,
       });
@@ -104,6 +110,9 @@ export function OfferModal({ open, onClose, application, candidateName }: { open
             <input type="date" className="input" value={trainTo} min={trainFrom || undefined} onChange={(e) => setTrainTo(e.target.value)} />
           </Field>
         </div>
+        <Field label="Stipend during training, PKR a month" hint="Optional. Paid in place of the salary for the training days; the salary starts the day after training ends">
+          <input className="input num" inputMode="numeric" value={stipend} onChange={(e) => setStipend(e.target.value.replace(/[^\d,]/g, ''))} placeholder="15,000" />
+        </Field>
         <Field label="Terms the candidate signs under" hint="Shown on the offer and printed on the signed letter">
           <textarea className="input" rows={7} maxLength={4000} value={terms} onChange={(e) => setTerms(e.target.value)} />
         </Field>
@@ -179,7 +188,7 @@ export function OfferBlock({
           <MessageBox
             label="Send the candidate their offer. When they sign it, the application moves to Offer accepted by itself"
             phone={candidatePhone}
-            text={offerMessage({ name: candidateName, position: app.positionApplied, company: user?.companyName ?? 'our company', amount: offer.amount, joiningDate: offer.joiningDate, trainingStart: offer.trainingStart, trainingEnd: offer.trainingEnd, url })}
+            text={offerMessage({ name: candidateName, position: app.positionApplied, company: user?.companyName ?? 'our company', amount: offer.amount, joiningDate: offer.joiningDate, trainingStart: offer.trainingStart, trainingEnd: offer.trainingEnd, stipend: offer.stipend, url })}
           />
           <button className="btn-ghost btn-sm mt-2" onClick={() => void copyText(url, 'Offer link copied')}>
             <Link2 {...ICON} size={14} /> Copy only the link

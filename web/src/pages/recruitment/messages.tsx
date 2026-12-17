@@ -107,6 +107,7 @@ export function offerMessage(p: {
   joiningDate: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  stipend?: number | null;
   url: string;
 }): Message {
   // 'from Monday, 4 January 2027 to Friday, 8 January 2027', or 'on Monday, 4 January 2027'
@@ -115,7 +116,7 @@ export function offerMessage(p: {
     `Dear ${first(p.name)},`,
     '',
     `Congratulations. ${p.company} is pleased to offer you the position of ${p.position} at a monthly salary of PKR ${money(p.amount)}${p.joiningDate ? `, joining on ${dayOf(p.joiningDate)}` : ''}.`,
-    ...(training ? [`Your training is ${training}.`] : []),
+    ...(training ? [`Your training is ${training}${p.stipend ? `, with a stipend of PKR ${money(p.stipend)} a month for that period` : ''}.`] : []),
     '',
     'Open this link to read your offer and sign it to accept. Keep your CNIC with you: the page asks for a photo of its front and back.',
     p.url,

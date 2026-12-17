@@ -378,6 +378,7 @@ describe('the full list of payslip lines', () => {
       ['Basic', 24000],
       ['House rent', 0],
       ['Medical', 0],
+      ['Stipend', 0],
       ['Petrol', 3000],
     ]);
     expect(full.find((l) => l.component === 'Withholding tax')?.amount).toBe(0);

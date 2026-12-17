@@ -185,6 +185,8 @@ export interface Offer {
   joiningDate: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  /** PKR a month paid in place of the salary during training */
+  stipend?: number | null;
   terms: string;
   madeByName: string | null;
   madeAt: string;
@@ -198,6 +200,8 @@ export interface OfferInput {
   joiningDate?: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  /** PKR a month paid in place of the salary during training */
+  stipend?: number | null;
   terms?: string | null;
   saveTerms?: boolean;
 }
@@ -212,6 +216,8 @@ export interface PublicOffer {
   joiningDate: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  /** PKR a month paid in place of the salary during training */
+  stipend?: number | null;
   terms: string;
   offeredOn: string;
   state: 'open' | 'accepted' | 'closed';
@@ -295,6 +301,8 @@ export interface Decision {
   joiningDate?: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  /** PKR a month paid in place of the salary during training */
+  stipend?: number | null;
   nextStep: NextStep | null;
   byName: string | null;
 }
@@ -307,6 +315,8 @@ export interface DecisionInput {
   joiningDate?: string | null;
   trainingStart?: string | null;
   trainingEnd?: string | null;
+  /** PKR a month paid in place of the salary during training */
+  stipend?: number | null;
   nextStep?: NextStep | null;
 }
 

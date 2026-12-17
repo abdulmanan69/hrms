@@ -458,6 +458,7 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
   const [joining, setJoining] = useState('');
   const [trainingStart, setTrainingStart] = useState('');
   const [trainingEnd, setTrainingEnd] = useState('');
+  const [stipend, setStipend] = useState('');
   const [nextStep, setNextStep] = useState<NextStep | ''>('');
   // an offer can be made while the application is still before Offer accepted
   const canOffer = !!interview?.stage && ['application_received', 'interview_scheduled', 'interview_completed', 'offer_made'].includes(interview.stage);
@@ -477,6 +478,7 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
     setJoining(d?.joiningDate ?? '');
     setTrainingStart(d?.trainingStart ?? '');
     setTrainingEnd(d?.trainingEnd ?? '');
+    setStipend(d?.stipend ? money(d.stipend) : '');
     setNextStep(d?.nextStep ?? '');
   }, [open, interview]);
 
@@ -491,7 +493,10 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
       if (selected && !canOffer) throw new Error('This application is already past the offer; the decision cannot be Selected again');
       if (selected && !n) throw new Error('Enter the proposed salary');
       if (rejected && !reason.trim()) throw new Error('Write the reason for rejecting');
+      const st = Number(stipend.replace(/[^\d]/g, ''));
       if (selected && trainingEnd && !trainingStart) throw new Error('Enter the training start date as well');
+      if (selected && st && !trainingStart) throw new Error('Enter the training dates the stipend is paid for');
+      if (selected && st > n) throw new Error('The training stipend is higher than the salary');
       if (selected && trainingStart && trainingEnd && trainingEnd < trainingStart) throw new Error('The training cannot end before it starts');
       return recruitmentApi.updateInterview(interview!.id, {
         outcome: OUTCOME_OF[status],
@@ -507,6 +512,7 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
           joiningDate: selected ? joining || null : null,
           trainingStart: selected ? trainingStart || null : null,
           trainingEnd: selected && trainingStart ? trainingEnd || null : null,
+          stipend: selected && trainingStart && st ? st : null,
           nextStep: nextStep || null,
         },
       });
@@ -593,6 +599,9 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
                 </Field>
                 <Field label="Training ends" hint="Optional">
                   <input type="date" className="input" value={trainingEnd} min={trainingStart || undefined} onChange={(e) => setTrainingEnd(e.target.value)} />
+                </Field>
+                <Field label="Stipend during training, PKR a month" hint="Optional. Paid in place of the salary for the training days" className="sm:col-span-2">
+                  <input className="input num" inputMode="numeric" value={stipend} onChange={(e) => setStipend(e.target.value.replace(/[^\d,]/g, ''))} placeholder="15,000" />
                 </Field>
               </>
             )}
