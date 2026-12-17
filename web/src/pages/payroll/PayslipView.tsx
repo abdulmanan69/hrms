@@ -88,6 +88,7 @@ function PayslipDocument({ p }: { p: Payslip }) {
     <article className="card mx-auto max-w-[794px] px-8 py-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
       <header className="flex items-start justify-between gap-4 border-b border-line pb-5">
         <div>
+          {p.logo && <img src={p.logo} alt="" className="mb-2 max-h-10 max-w-[180px] object-contain" />}
           <p className="text-lg font-semibold">{p.company}</p>
           <p className="text-sm text-ink-3">Payslip for {month(p.periodMonth)}</p>
         </div>
@@ -222,7 +223,7 @@ function PayslipDocument({ p }: { p: Payslip }) {
       </section>
 
       <p className="mt-6 text-xs text-ink-3">
-        Net = A + B − C. Gross earned is the monthly gross divided by {p.daysOfMonth} {p.basis === 'working' ? 'working' : 'calendar'} days, times the days paid at each rate. This payslip is computer generated and needs no signature.
+        Net = A + B − C. Gross earned is the monthly gross divided by {p.daysOfMonth} {p.basis === 'working' ? 'working' : 'calendar'} days, times the days paid at each rate. This is a system-generated payslip. Signature and stamp are not required.
       </p>
     </article>
   );

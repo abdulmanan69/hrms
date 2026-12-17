@@ -41,7 +41,7 @@ import { monthBounds, todayISO } from '../lib/dates.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { config } from '../config.js';
-import { createEmployee } from '../services/employees.js';
+import { activationBlockers, createEmployee } from '../services/employees.js';
 import { checkReferences, type EmployeeInput } from '../services/employeeRecords.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
 import { elsewhereLine, recordsElsewhere, recordsHere } from '../services/elsewhere.js';
@@ -819,6 +819,27 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /** Hire: the one action that crosses into Employees. */
+  /**
+   * People hired before the signed offer letter went onto the employee record
+   * by itself: put it there now, for everyone who has one and no contract.
+   */
+  app.post('/signed-offers/attach', manage, async (req) => {
+    return db.transaction(async (tx) => {
+      const hired = await tx
+        .select({ sipId: applications.hiredSipId, candidateId: applications.candidateId, offer: applications.offer })
+        .from(applications)
+        .where(sql`${applications.hiredSipId} is not null`);
+      const attached: string[] = [];
+      for (const h of hired) {
+        if (h.sipId && (await attachSignedOffer(tx, h.sipId, h.candidateId, h.offer?.documentId ?? null, req.auth.userId))) attached.push(h.sipId);
+      }
+      if (attached.length) {
+        await writeAudit(tx, req, { action: 'update', entity: 'employee_document', entityId: attached[0], summary: `attached the signed offer letter as the contract for ${attached.length} hired ${attached.length === 1 ? 'person' : 'people'}: ${attached.join(', ')}` });
+      }
+      return { attached };
+    });
+  });
+
   app.post('/applications/:id/hire', manage, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const body = z
@@ -939,10 +960,13 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
           });
         }
       }
+      // and the offer letter they signed online: it is the signed contract
+      await attachSignedOffer(tx, emp.sipId, cand.id, current.offer?.documentId ?? null, req.auth.userId);
+      const stillMissing = (await activationBlockers(tx, emp.sipId)).join(' and ');
       const recipients = await userIdsWithPermission(tx, 'employees.manage');
       await notify(tx, recipients, {
-        title: 'New hire waiting for documents',
-        body: `${fullName(cand)} joins ${body.dateOfJoining} as ${desig.title}, ${dept.name}. Upload the CNIC copy and signed contract to activate.`,
+        title: stillMissing ? 'New hire waiting for documents' : 'New hire ready to activate',
+        body: `${fullName(cand)} joins ${body.dateOfJoining} as ${desig.title}, ${dept.name}. ${stillMissing ? `Still missing: ${stillMissing}.` : 'The CNIC copy and the signed offer letter are on file.'}`,
         link: `/employees/${emp.sipId}`,
       });
       return { sipId: emp.sipId, employee: emp, application };
@@ -1115,6 +1139,8 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
             reason: z.preprocess((v) => (v === '' ? null : v), z.string().trim().max(1000).nullable().optional()),
             proposedSalary: offerFields.amount.nullable().optional(),
             joiningDate: optDate,
+            trainingStart: optDate,
+            trainingEnd: optDate,
             nextStep: z.enum(DECISION_NEXT_STEPS).nullable().optional(),
           })
           .optional(),
@@ -1122,7 +1148,15 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       .parse(req.body);
     if (body.decision?.status === 'selected') {
       if (!body.decision.proposedSalary) throw new ValidationError('Enter the proposed salary for a selected candidate');
-      body.offer = { amount: body.decision.proposedSalary, joiningDate: body.decision.joiningDate ?? null };
+      const d = body.decision;
+      if (d.trainingEnd && !d.trainingStart) throw new ValidationError('Enter the training start date as well');
+      if (d.trainingStart && d.trainingEnd && d.trainingEnd < d.trainingStart) throw new ValidationError('The training cannot end before it starts');
+      // no training dates here keeps what HR already set on the offer; HR clears them on the offer itself
+      body.offer = {
+        amount: body.decision.proposedSalary,
+        joiningDate: d.joiningDate ?? null,
+        ...(d.trainingStart ? { trainingStart: d.trainingStart, trainingEnd: d.trainingEnd ?? null } : {}),
+      };
     }
     if (body.decision?.status === 'rejected') body.reject = { reason: body.decision.reason ?? null };
     if (body.offer && body.reject) throw new ValidationError('Choose one: make an offer or reject');
@@ -1142,6 +1176,9 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
             date: decided.date ?? todayISO(),
             reason: decided.reason ?? null,
             proposedSalary: decided.status === 'selected' ? (decided.proposedSalary ?? null) : null,
+            joiningDate: decided.status === 'selected' ? (decided.joiningDate ?? null) : null,
+            trainingStart: decided.status === 'selected' ? (decided.trainingStart ?? null) : null,
+            trainingEnd: decided.status === 'selected' && decided.trainingStart ? (decided.trainingEnd ?? null) : null,
             nextStep: decided.nextStep ?? null,
             by: req.auth.userId,
             byName: req.auth.name ?? null,
@@ -1173,7 +1210,12 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         application = await applyStage(tx, req, current, cand, 'interview_completed', `Outcome: ${after.outcome}`);
       }
       // saving the evaluation again with the same figures must not touch an offer already out
-      const sameOffer = !!application.offer && application.offer.amount === offerInput?.amount && (application.offer.joiningDate ?? null) === (offerInput?.joiningDate ?? null);
+      const sameOffer =
+        !!application.offer &&
+        application.offer.amount === offerInput?.amount &&
+        (application.offer.joiningDate ?? null) === (offerInput?.joiningDate ?? null) &&
+        (offerInput?.trainingStart === undefined ||
+          ((application.offer.trainingStart ?? null) === (offerInput.trainingStart ?? null) && (application.offer.trainingEnd ?? null) === (offerInput.trainingEnd ?? null)));
       if (offerInput && !sameOffer) application = await makeOffer(tx, req, application, cand, offerInput);
       if (rejectInput && application.status !== 'rejected') {
         application = await rejectApplication(tx, req, application, cand, rejectInput.reason ?? null);
@@ -1326,3 +1368,35 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
+/**
+ * Copies the offer letter a candidate signed online onto their employee record
+ * as the signed contract. Does nothing when the record already has a contract
+ * or the candidate signed nothing. True when a copy was made.
+ */
+async function attachSignedOffer(tx: Tx, sipId: string, candidateId: number, documentId: number | null, userId: number): Promise<boolean> {
+  const [has] = await tx
+    .select({ id: employeeDocuments.id })
+    .from(employeeDocuments)
+    .where(and(eq(employeeDocuments.sipId, sipId), eq(employeeDocuments.type, 'contract'), isNull(employeeDocuments.deletedAt)))
+    .limit(1);
+  if (has) return false;
+  const letters = await tx
+    .select()
+    .from(candidateDocuments)
+    .where(and(eq(candidateDocuments.candidateId, candidateId), eq(candidateDocuments.type, 'offer_letter'), isNull(candidateDocuments.deletedAt)))
+    .orderBy(desc(candidateDocuments.id));
+  // the letter the accepted offer points at, else the newest one
+  const doc = letters.find((d) => d.id === documentId) ?? letters[0];
+  const copy = doc ? await copyUpload(tx, doc.storedName) : null;
+  if (!doc || !copy) return false;
+  await tx.insert(employeeDocuments).values({
+    sipId,
+    type: 'contract',
+    fileName: doc.fileName,
+    storedName: copy,
+    mimeType: doc.mimeType,
+    sizeBytes: doc.sizeBytes,
+    uploadedBy: userId,
+  });
+  return true;
+}

@@ -101,6 +101,10 @@ export interface InterviewDecision {
   reason: string | null;
   /** monthly gross, PKR, when selected */
   proposedSalary: number | null;
+  /** proposed with a selection: the joining date and the training period */
+  joiningDate?: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   nextStep: (typeof DECISION_NEXT_STEPS)[number] | null;
   by: number | null;
   byName: string | null;

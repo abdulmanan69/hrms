@@ -16,6 +16,8 @@ export interface PayslipPdfData {
   paidAt: Date | string | null;
   sipId: string;
   company: string;
+  /** the company logo as a PNG data URL, drawn above the company name */
+  logo?: string | null;
   name: string;
   departmentName: string | null;
   designationTitle: string | null;
@@ -99,7 +101,20 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
   };
   const rule = (yy: number, color = LINE, w = 0.75) => doc.moveTo(L, yy).lineTo(R, yy).lineWidth(w).strokeColor(color).stroke();
 
-  // header
+  // header: the logo, when the company has one, sits above its name
+  if (p.logo) {
+    try {
+      const png = Buffer.from(p.logo.slice(p.logo.indexOf(',') + 1), 'base64');
+      // a PNG states its size in its header
+      const w = png.readUInt32BE(16);
+      const h = png.readUInt32BE(20);
+      const scale = Math.min(150 / w, 34 / h, 1);
+      doc.image(png, L, y - 8, { width: w * scale });
+      y += h * scale - 2;
+    } catch {
+      // a logo that cannot be drawn must not stop the payslip
+    }
+  }
   text(p.company, L, y, { size: 15, font: 'Helvetica-Bold' });
   text(`Payslip for ${monthLabel(p.periodMonth)}`, L, y + 21, { size: 10, color: INK2 });
   const status = p.runStatus === 'paid' ? 'Paid' : p.runStatus === 'approved' ? 'Approved' : 'Draft';
@@ -286,7 +301,7 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
   // footer
   const fy = doc.page.height - 56;
   doc.moveTo(L, fy - 10).lineTo(R, fy - 10).lineWidth(0.5).strokeColor(LINE).stroke();
-  text('Computer-generated payslip from payroll records. No signature required.', L, fy, { size: 7.5, color: INK3 });
+  text('This is a system-generated payslip. Signature and stamp are not required.', L, fy, { size: 7.5, color: INK3 });
   text(`${p.company} HRMS`, R - 200, fy, { size: 7.5, color: INK3, width: 200, align: 'right' });
 }
 

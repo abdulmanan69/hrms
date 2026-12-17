@@ -292,6 +292,9 @@ export interface Decision {
   date: string;
   reason: string | null;
   proposedSalary: number | null;
+  joiningDate?: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   nextStep: NextStep | null;
   byName: string | null;
 }
@@ -302,6 +305,8 @@ export interface DecisionInput {
   reason?: string | null;
   proposedSalary?: number | null;
   joiningDate?: string | null;
+  trainingStart?: string | null;
+  trainingEnd?: string | null;
   nextStep?: NextStep | null;
 }
 

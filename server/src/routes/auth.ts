@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword } from '../lib/crypto.js';
 import { ForbiddenError, UnauthorizedError, ValidationError } from '../lib/errors.js';
 import { writeAudit } from '../lib/audit.js';
 import { getSetting } from '../services/settings.js';
+import { logoDataUrl } from '../services/logo.js';
 
 function secureCookie(req: FastifyRequest): boolean {
   return config.COOKIE_SECURE || req.protocol === 'https';
@@ -57,10 +58,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           .from(companies)
           .orderBy(asc(companies.name))
       : [{ id: a.companyId, name: a.companyName, slug: a.companySlug, status: 'active' as const }];
-    const settings = await runInCompany(a.companyId, (tx) => getSetting(tx, 'company'));
+    const { settings, logo } = await runInCompany(a.companyId, async (tx) => ({ settings: await getSetting(tx, 'company'), logo: await logoDataUrl(tx) }));
     return {
       user: a,
-      company: { id: a.companyId, name: a.companyName, slug: a.companySlug, currency: settings.currency },
+      company: { id: a.companyId, name: a.companyName, slug: a.companySlug, currency: settings.currency, logo },
       companies: available,
     };
   });

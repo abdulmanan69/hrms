@@ -456,6 +456,8 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
   const [joining, setJoining] = useState('');
+  const [trainingStart, setTrainingStart] = useState('');
+  const [trainingEnd, setTrainingEnd] = useState('');
   const [nextStep, setNextStep] = useState<NextStep | ''>('');
   // an offer can be made while the application is still before Offer accepted
   const canOffer = !!interview?.stage && ['application_received', 'interview_scheduled', 'interview_completed', 'offer_made'].includes(interview.stage);
@@ -472,7 +474,9 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
     setDecidedOn(d?.date ?? todayISO());
     setReason(d?.reason ?? '');
     setAmount(d?.proposedSalary ? money(d.proposedSalary) : '');
-    setJoining('');
+    setJoining(d?.joiningDate ?? '');
+    setTrainingStart(d?.trainingStart ?? '');
+    setTrainingEnd(d?.trainingEnd ?? '');
     setNextStep(d?.nextStep ?? '');
   }, [open, interview]);
 
@@ -487,6 +491,8 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
       if (selected && !canOffer) throw new Error('This application is already past the offer; the decision cannot be Selected again');
       if (selected && !n) throw new Error('Enter the proposed salary');
       if (rejected && !reason.trim()) throw new Error('Write the reason for rejecting');
+      if (selected && trainingEnd && !trainingStart) throw new Error('Enter the training start date as well');
+      if (selected && trainingStart && trainingEnd && trainingEnd < trainingStart) throw new Error('The training cannot end before it starts');
       return recruitmentApi.updateInterview(interview!.id, {
         outcome: OUTCOME_OF[status],
         rating: rating ?? average ?? null,
@@ -499,6 +505,8 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
           reason: reason.trim() || null,
           proposedSalary: selected ? n : null,
           joiningDate: selected ? joining || null : null,
+          trainingStart: selected ? trainingStart || null : null,
+          trainingEnd: selected && trainingStart ? trainingEnd || null : null,
           nextStep: nextStep || null,
         },
       });
@@ -579,6 +587,12 @@ export function OutcomeModal({ open, onClose, interview, candidateName }: { open
                 </Field>
                 <Field label="Joining date" hint="Optional">
                   <input type="date" className="input" value={joining} onChange={(e) => setJoining(e.target.value)} />
+                </Field>
+                <Field label="Training starts" hint="Optional">
+                  <input type="date" className="input" value={trainingStart} onChange={(e) => setTrainingStart(e.target.value)} />
+                </Field>
+                <Field label="Training ends" hint="Optional">
+                  <input type="date" className="input" value={trainingEnd} min={trainingStart || undefined} onChange={(e) => setTrainingEnd(e.target.value)} />
                 </Field>
               </>
             )}
@@ -819,7 +833,7 @@ export function HireModal({
           <p className="flex flex-wrap items-center gap-2">
             <span className="text-ink">{candidateName}</span> is now an employee <SipId id={done} to={`/employees/${done}`} />
           </p>
-          <p>The record is pending until the CNIC copy and signed contract are uploaded. HR has been notified.</p>
+          <p>The CNIC photos and the offer letter signed online go onto the record by themselves. The record stays pending only while one of them is missing. HR has been notified.</p>
           <MessageBox
             label="Welcome message to send"
             phone={candidatePhone}

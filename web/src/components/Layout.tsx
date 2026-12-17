@@ -135,7 +135,12 @@ function CompanySwitcher() {
   }, [open]);
 
   const name = company?.name ?? 'HRMS';
-  const mark = (
+  // the company logo on a white tile, so a dark logo still shows on the dark bar; the initial when there is none
+  const mark = company?.logo ? (
+    <span className="grid h-7 max-w-[72px] shrink-0 place-items-center rounded-md bg-white px-1">
+      <img src={company.logo} alt="" className="max-h-5 max-w-full object-contain" />
+    </span>
+  ) : (
     <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-white/15 text-xs font-semibold text-white">{name.charAt(0)}</span>
   );
   const away = !!user && user.companyId !== user.homeCompanyId;

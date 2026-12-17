@@ -66,7 +66,7 @@ export class ChooseCompanyError extends Error {
 
 interface AuthState {
   user: AuthUser | null;
-  company: { id: number; name: string; slug: string; currency: string } | null;
+  company: { id: number; name: string; slug: string; currency: string; logo?: string | null } | null;
   /** companies the user may switch to (all of them for a super admin) */
   companies: CompanyOption[];
   loading: boolean;

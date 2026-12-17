@@ -84,6 +84,8 @@ export interface Payslip {
   paidAt: string | null;
   sipId: string;
   company: string;
+  /** the company logo as a data URL, or null */
+  logo?: string | null;
   name: string;
   departmentName: string | null;
   designationTitle: string | null;

@@ -24,6 +24,7 @@ import { sendCsv, toCsv } from '../lib/csv.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { employeeNameSql, fullName } from '../services/people.js';
 import { getSetting, setSetting, type PayrollSettings } from '../services/settings.js';
+import { logoDataUrl } from '../services/logo.js';
 import { A_COMPONENTS, AUTO_C_COMPONENTS, overtimePay, withStandardLines } from '../services/payrollEngine.js';
 import { BASIC_KEY, componentsOf, keyOf, legacyColumns, sectionAProblems, splitGross, type StructureComponent } from '../services/salaryComponents.js';
 import { ROLE_COMPONENT } from '../services/incentives.js';
@@ -111,6 +112,8 @@ async function payslipDetail(req: FastifyRequest, id: number) {
     paidAt: row.run.paidAt,
     sipId: row.p.sipId,
     company: company.name,
+    /** the company logo as a data URL, or null; drawn at the top of the payslip */
+    logo: await logoDataUrl(db),
     name: snap.name,
     departmentName: snap.departmentName,
     designationTitle: snap.designationTitle,
