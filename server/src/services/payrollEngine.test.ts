@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annualTax, computePayslip, coverWithLeave, medicalExemption, withStandardLines, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
+import { afterAdjustment, annualTax, computePayslip, coverWithLeave, medicalExemption, withStandardLines, monthsToTaxYearEnd, overtimePay, taxYearStart, yearlyWht, type EngineInput, type EngineStructure } from './payrollEngine.js';
 import { DEFAULT_SETTINGS, type PayrollSettings } from './settings.js';
 
 function structure(id: number, effectiveFrom: string, parts: Partial<EngineStructure>): EngineStructure {
@@ -385,5 +385,41 @@ describe('the full list of payslip lines', () => {
     expect(full.filter((l) => l.section === 'B').at(-1)?.component).toBe('Eid gift');
     // nothing is added to or taken from the totals
     expect(full.reduce((n, l) => n + l.amount, 0)).toBe(39000);
+  });
+});
+
+describe('the monthly adjustment', () => {
+  // the attendance sheet's way: a late or an early leaving is a quarter day, a
+  // half shift half a day, leave and absence a day; two days come off the total
+  // and a left-over part under three quarters of a day is let go
+  const rules: PayrollSettings = {
+    ...DEFAULT_SETTINGS.payroll,
+    attendance: { enabled: true, absentDays: 1, halfDayDays: 0.5, latesPerCut: 1, lateCutDays: 0.25, useLeaveFirst: true, leaveDaysPerMonth: 2, earlyLeftDays: 0.25, adjustmentDays: 2, countLeaveDays: true, ignorePartBelow: 0.75 },
+  };
+  // 62,000 in a 31-day month: 2,000 a day
+  const s = structure(1, '2025-01-01', { basicSalary: 62_000 });
+  const run = (attendance: Parameters<typeof computePayslip>[0]['attendance']) => computePayslip(input({ structures: [s], settings: rules, attendance })).attendanceCut;
+
+  it('works the days left after the adjustment', () => {
+    expect(afterAdjustment(7.25, 2, 0.75)).toBe(5);
+    expect(afterAdjustment(7.75, 2, 0.75)).toBe(5.75);
+    expect(afterAdjustment(3.5, 2, 0.75)).toBe(1);
+    expect(afterAdjustment(0.75, 2, 0.75)).toBe(0);
+    expect(afterAdjustment(2.5, 2, 0.75)).toBe(0);
+    expect(afterAdjustment(7.25, 2, null)).toBe(5.25);
+  });
+
+  it('adds lates, early leavings, half shifts, leave and absences, then takes two days off', () => {
+    // 4 absent + 10 lates (2.5) + 1 early (0.25) + 1 half (0.5) = 7.25, less 2 = 5.25, cut 5
+    expect(run({ absent: 4, halfDays: 1, lates: 10, earlyLeft: 1 })).toMatchObject({ total: 7.25, adjusted: 2.25, days: 5, amount: 10_000, leaveDays: 0 });
+    // 7 absent + 1 early + 1 half = 7.75, less 2 = 5.75, all of it cut
+    expect(run({ absent: 7, halfDays: 1, lates: 0, earlyLeft: 1 })).toMatchObject({ total: 7.75, adjusted: 2, days: 5.75, amount: 11_500 });
+    // 5 casual leave + 2 absent = 7, less 2 = 5
+    expect(run({ absent: 2, halfDays: 0, lates: 0, leave: 5 })).toMatchObject({ total: 7, days: 5, amount: 10_000, leave: 5 });
+  });
+
+  it('cuts nothing when the adjustment covers the month, whatever leave balance there is', () => {
+    expect(run({ absent: 2, halfDays: 0, lates: 0, leaveBalance: 0 })).toMatchObject({ total: 2, adjusted: 2, days: 0, amount: 0, leaveDays: 0 });
+    expect(run({ absent: 0, halfDays: 1, lates: 1 })).toMatchObject({ total: 0.75, adjusted: 0.75, days: 0, amount: 0 });
   });
 });

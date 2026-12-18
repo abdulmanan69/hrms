@@ -162,7 +162,16 @@ function PayslipDocument({ p }: { p: Payslip }) {
           <Item label="Absent days" value={at ? days(at.absent) : '—'} mono />
           <Item label="Half days" value={at ? days(at.halfDays) : '—'} mono />
           <Item label="Late arrivals" value={at ? String(at.lates) : '—'} mono />
-          <Item label="From paid leave" value={at ? days(at.leaveDays) : '—'} mono />
+          <Item label="Left early" value={at ? String(at.earlyLeft ?? 0) : '—'} mono />
+          {at?.adjusted != null ? (
+            <>
+              <Item label="Leave days" value={days(at.leave ?? 0)} mono />
+              <Item label="Total" value={days(at.total ?? 0)} mono />
+              <Item label="Adjusted" value={days(at.adjusted)} mono />
+            </>
+          ) : (
+            <Item label="From paid leave" value={at ? days(at.leaveDays) : '—'} mono />
+          )}
           <Item label="Days of pay cut" value={at ? days(at.days) : '—'} mono />
           <Item label="Amount cut" value={at ? money(at.amount) : '—'} mono />
         </div>

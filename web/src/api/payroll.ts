@@ -114,7 +114,7 @@ export interface Payslip {
   lines: PayslipLine[];
   /** every standard line, also the ones at zero */
   fullLines: Array<{ section: Section; component: string; amount: number }>;
-  attendance: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number } | null;
+  attendance: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number; earlyLeft?: number; leave?: number; total?: number; adjusted?: number } | null;
   leaveUsed: Array<{ leaveTypeId: number; name: string; days: number }>;
   tax: {
     taxable: number | null;
@@ -287,6 +287,14 @@ export interface AttendanceCutRules {
   useLeaveFirst: boolean;
   /** most paid leave a month's absences may use; null = no limit */
   leaveDaysPerMonth?: number | null;
+  /** days of pay one early leaving cuts */
+  earlyLeftDays?: number;
+  /** days taken off the month's total for everyone before pay is cut; null = not used */
+  adjustmentDays?: number | null;
+  /** with the adjustment: leave days count like absent days */
+  countLeaveDays?: boolean;
+  /** with the adjustment: a left-over part of a day below this is not cut */
+  ignorePartBelow?: number | null;
 }
 
 export interface SalaryPanel {

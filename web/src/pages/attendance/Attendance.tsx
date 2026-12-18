@@ -25,7 +25,7 @@ import { useAuth } from '../../lib/auth';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { date, month as monthText, relative } from '../../lib/format';
 
-const LEGEND: AttendanceStatus[] = ['present', 'late', 'half_day', 'absent', 'leave', 'off'];
+const LEGEND: AttendanceStatus[] = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'];
 
 export function Attendance() {
   const { can } = useAuth();

@@ -34,6 +34,11 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
   const [halfDayDays, setHalfDayDays] = useState(String(a0.halfDayDays));
   const [latesPerCut, setLatesPerCut] = useState(String(a0.latesPerCut));
   const [lateCutDays, setLateCutDays] = useState(String(a0.lateCutDays));
+  const [earlyLeftDays, setEarlyLeftDays] = useState(String(a0.earlyLeftDays ?? 0));
+  const [adjustment, setAdjustment] = useState(a0.adjustmentDays == null ? '' : String(a0.adjustmentDays));
+  const [countLeave, setCountLeave] = useState(a0.countLeaveDays ?? false);
+  const [ignoreBelow, setIgnoreBelow] = useState(a0.ignorePartBelow == null ? '' : String(a0.ignorePartBelow));
+  const adjusting = adjustment !== '';
   const o0 = rules.overtime ?? { multiplier: 2, hoursPerDay: 8, base: 'gross' as const };
   const [otTimes, setOtTimes] = useState(String(o0.multiplier));
   const [otHours, setOtHours] = useState(String(o0.hoursPerDay));
@@ -69,6 +74,10 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
           lateCutDays: Number(lateCutDays || 0),
           useLeaveFirst: leaveFirst,
           leaveDaysPerMonth: leaveCap === '' ? null : Math.round(Number(leaveCap) * 2) / 2,
+          earlyLeftDays: Number(earlyLeftDays || 0),
+          adjustmentDays: adjustment === '' ? null : Math.round(Number(adjustment) * 4) / 4,
+          countLeaveDays: countLeave,
+          ignorePartBelow: ignoreBelow === '' ? null : Math.min(1, Number(ignoreBelow)),
         },
         overtime: { multiplier: Number(otTimes || 2), hoursPerDay: Number(otHours || 8), base: otBase },
       }),
@@ -240,7 +249,55 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
             <Field label="Each late cut is, days of pay">
               <input className="input num text-right" inputMode="decimal" disabled={!cutOn} value={lateCutDays} onChange={decimal(setLateCutDays)} />
             </Field>
+            <Field label="One early leaving cuts, days of pay" hint="0 = leaving early is not cut">
+              <input className="input num text-right" inputMode="decimal" disabled={!cutOn} value={earlyLeftDays} onChange={decimal(setEarlyLeftDays)} />
+            </Field>
           </div>
+          <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
+            <div className="min-w-0">
+              <p className="text-sm text-ink">Days adjusted every month</p>
+              <p className="text-xs text-ink-3">
+                {adjusting
+                  ? `Everything is added up in days, ${adjustment} ${adjustment === '1' ? 'day comes' : 'days come'} off for everyone, and only what is left is cut. No leave balance is used`
+                  : 'Not used. Fill it in to take the same number of days off everyone’s total each month, whatever leave they have'}
+              </p>
+            </div>
+            <input className="input num w-24 text-right" inputMode="decimal" placeholder="Not used" disabled={!cutOn} value={adjustment} onChange={decimal(setAdjustment)} aria-label="Days adjusted every month" />
+          </div>
+          {adjusting && (
+            <>
+              <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
+                <div className="min-w-0">
+                  <p className="text-sm text-ink">Leave days</p>
+                  <p className="text-xs text-ink-3">
+                    {countLeave
+                      ? 'A leave day counts like an absent day, so the adjustment is the only paid leave in the month'
+                      : 'Leave days are not counted: approved leave is paid on top of the adjustment'}
+                  </p>
+                </div>
+                <Segmented
+                  value={countLeave ? 'on' : 'off'}
+                  onChange={(v) => cutOn && setCountLeave(v === 'on')}
+                  options={[
+                    { value: 'on', label: 'Counted' },
+                    { value: 'off', label: 'Not counted' },
+                  ]}
+                />
+              </div>
+              <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
+                <div className="min-w-0">
+                  <p className="text-sm text-ink">Smallest part of a day that is cut</p>
+                  <p className="text-xs text-ink-3">
+                    {ignoreBelow === ''
+                      ? 'Every part is cut: 5.25 days left cut 5.25 days'
+                      : `A left-over part under ${ignoreBelow} of a day is let go: 5.25 days left cut 5 days`}
+                  </p>
+                </div>
+                <input className="input num w-24 text-right" inputMode="decimal" placeholder="Any" disabled={!cutOn} value={ignoreBelow} onChange={decimal(setIgnoreBelow)} aria-label="Smallest part of a day that is cut" />
+              </div>
+            </>
+          )}
+          {!adjusting && (
           <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
             <div className="min-w-0">
               <p className="text-sm text-ink">Use paid leave first</p>
@@ -259,7 +316,8 @@ function RulesForm({ rules }: { rules: PayrollRules }) {
               ]}
             />
           </div>
-          {leaveFirst && (
+          )}
+          {!adjusting && leaveFirst && (
             <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 ${cutOn ? '' : 'opacity-60'}`}>
               <div className="min-w-0">
                 <p className="text-sm text-ink">Paid leave days a month</p>

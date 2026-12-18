@@ -40,7 +40,7 @@ export interface PayslipPdfData {
   lines: Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }>;
   /** every standard line, also at zero; drawn in place of `lines` when given */
   fullLines?: Array<{ section: 'A' | 'B' | 'C'; component: string; amount: number }>;
-  attendance?: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number } | null;
+  attendance?: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number; earlyLeft?: number; leave?: number; total?: number; adjusted?: number } | null;
   tax?: { taxable: number | null; medicalExempt: number; withheld: number; working: { expectedYear: number; taxForYear: number; taxSoFar: number; monthsLeft: number } | null } | null;
   sales?: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number } | null;
   loan?: { balanceBefore: number; deducted: number; balanceAfter: number; installment: number; given: Array<{ type: string; amount: number; date: string; note: string | null }> } | null;
@@ -242,7 +242,14 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
     ['Absent days', at ? num(at.absent) : dash],
     ['Half days', at ? num(at.halfDays) : dash],
     ['Late arrivals', at ? num(at.lates) : dash],
-    ['From paid leave', at ? num(at.leaveDays) : dash],
+    ['Left early', at ? num(at.earlyLeft ?? 0) : dash],
+    ...(at?.adjusted != null
+      ? ([
+          ['Leave days', num(at.leave ?? 0)],
+          ['Total, days', num(at.total ?? 0)],
+          ['Adjusted, days', num(at.adjusted)],
+        ] as Array<[string, string]>)
+      : ([['From paid leave', at ? num(at.leaveDays) : dash]] as Array<[string, string]>)),
     ['Days of pay cut', at ? num(at.days) : dash],
     ['Amount cut', at ? money(at.amount) : dash],
   ]);

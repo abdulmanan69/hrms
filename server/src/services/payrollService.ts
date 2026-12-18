@@ -86,7 +86,7 @@ export async function rebalanceLoans(tx: DbOrTx, sipId: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 /**
- * Absent days, half days and late arrivals in a month, per person, read from
+ * Absent days, half days, late arrivals, early leavings and leave days in a month, per person, read from
  * the attendance sheet exactly as HR sees it (days set by hand included).
  * Days after a leaver's last working day are not counted.
  */
@@ -112,6 +112,8 @@ export async function attendanceCounts(tx: DbOrTx, month: string, sipIds: string
       if (d.status === 'absent') c.absent++;
       else if (d.status === 'half_day') c.halfDays++;
       else if (d.status === 'late') c.lates++;
+      else if (d.status === 'early_left') c.earlyLeft = (c.earlyLeft ?? 0) + 1;
+      else if (d.status === 'leave') c.leave = (c.leave ?? 0) + 1;
     }
     out.set(p.sipId, c);
   }
@@ -332,7 +334,7 @@ export async function computeAndSave(
   const att = ctx.payroll.attendance?.enabled ? (attendance ?? (await attendanceCounts(tx, run.periodMonth, [sipId])).get(sipId) ?? null) : null;
   const taxYear = ctx.payroll.taxMethod === 'monthly' ? null : await taxYearSoFar(tx, run.periodMonth, sipId);
   // absences use up paid leave first: the engine needs to know how much is left
-  const leaveLeft = att && ctx.payroll.attendance.useLeaveFirst !== false && (att.absent > 0 || att.halfDays > 0) ? await paidBalances(tx, sipId) : [];
+  const leaveLeft = att && ctx.payroll.attendance.useLeaveFirst !== false && ctx.payroll.attendance.adjustmentDays == null && (att.absent > 0 || att.halfDays > 0) ? await paidBalances(tx, sipId) : [];
   if (att) att.leaveBalance = leaveLeft.reduce((n, b) => n + Math.floor(b.balance * 2) / 2, 0);
 
   const [existing] = await tx.select().from(payslips).where(and(eq(payslips.runId, run.id), eq(payslips.sipId, sipId)));

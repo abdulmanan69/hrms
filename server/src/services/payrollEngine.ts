@@ -78,8 +78,24 @@ export interface EngineAttendance {
   absent: number;
   halfDays: number;
   lates: number;
+  /** days the person left early */
+  earlyLeft?: number;
+  /** days on leave (approved, or set by hand on the attendance sheet) */
+  leave?: number;
   /** paid leave days the person still has, to use before pay is cut; absent or 0 = none */
   leaveBalance?: number;
+}
+
+/**
+ * The days of pay to cut once the monthly adjustment is taken off: nothing
+ * when the adjustment covers the total, and a left-over part of a day smaller
+ * than `ignoreBelow` is dropped (5.25 → 5, 5.75 stays with 0.75).
+ */
+export function afterAdjustment(total: number, adjustment: number, ignoreBelow?: number | null): number {
+  const left = Math.round((total - adjustment) * 1000) / 1000;
+  if (left <= 0) return 0;
+  const whole = Math.floor(left);
+  return ignoreBelow && left - whole < ignoreBelow - 1e-9 ? whole : left;
 }
 
 /**
@@ -146,7 +162,7 @@ export interface EngineResult {
   /** the tax-free part of the medical allowance this month */
   medicalExempt: number;
   /** days of pay cut for attendance, by reason; all zero when attendance does not cut pay */
-  attendanceCut: { absent: number; halfDays: number; lates: number; days: number; amount: number; leaveDays: number };
+  attendanceCut: AttendanceCut;
   /** the yearly tax working, when that method was used */
   taxWorking: { expectedYear: number; taxForYear: number; taxSoFar: number; monthsLeft: number } | null;
   /** things a reviewer should know (no rate for part of the month, loan capped, …) */
@@ -154,8 +170,25 @@ export interface EngineResult {
 }
 
 export const A_COMPONENTS = ['Basic', 'House rent', 'Medical', 'Petrol', 'Other'] as const;
-export const ATTENDANCE_COMPONENTS = { absent: 'Absent days', halfDays: 'Half days', lates: 'Late arrivals' } as const;
-export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', 'Absent days', 'Half days', 'Late arrivals', 'Loan / advance'] as const;
+export interface AttendanceCut {
+  absent: number;
+  halfDays: number;
+  lates: number;
+  /** days of pay cut */
+  days: number;
+  amount: number;
+  /** days taken from the person's paid leave instead of being cut */
+  leaveDays: number;
+  earlyLeft?: number;
+  /** leave days counted like absent days */
+  leave?: number;
+  /** with a monthly adjustment: the month's total in days before it, and the days it took off */
+  total?: number;
+  adjusted?: number;
+}
+
+export const ATTENDANCE_COMPONENTS = { absent: 'Absent days', leave: 'Leave days', halfDays: 'Half days', lates: 'Late arrivals', earlyLeft: 'Early leaving' } as const;
+export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', 'Absent days', 'Leave days', 'Half days', 'Late arrivals', 'Early leaving', 'Loan / advance'] as const;
 /**
  * The lines every payslip lists, in order, also when the amount is zero, so a
  * reader sees what was looked at and not only what was paid or cut.
@@ -163,7 +196,7 @@ export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', '
 export const STANDARD_LINES: Record<'A' | 'B' | 'C', readonly string[]> = {
   A: ['Basic', 'House rent', 'Medical', 'Stipend'],
   B: ['Sales incentive', 'Fronter incentive', 'Overtime', 'Bonus', 'Arrears', 'Traveling allowance'],
-  C: ['Withholding tax', 'Provident fund', 'EOBI', 'Absent days', 'Half days', 'Late arrivals', 'Loan / advance'],
+  C: ['Withholding tax', 'Provident fund', 'EOBI', 'Absent days', 'Half days', 'Late arrivals', 'Early leaving', 'Loan / advance'],
 };
 
 /** A payslip's lines with the standard ones added at zero where the payslip has none; standard lines first. */
@@ -362,22 +395,43 @@ export function computePayslip(input: EngineInput): EngineResult {
   // never more in total than was earned in A.
   const rules = settings.attendance;
   const att = input.attendance;
-  const attendanceCut = { absent: 0, halfDays: 0, lates: 0, days: 0, amount: 0, leaveDays: 0 };
+  const attendanceCut: AttendanceCut = { absent: 0, halfDays: 0, lates: 0, days: 0, amount: 0, leaveDays: 0 };
   const attendanceLines: Array<{ component: string; amount: number }> = [];
   if (rules?.enabled && att && latest && daysOfMonth > 0) {
     const daily = latest.grossSalary / daysOfMonth;
     // paid leave the person still has goes first, up to the month's limit when
     // one is set; only what it does not cover is cut
-    const covered = rules.useLeaveFirst === false ? { absent: 0, halfDays: 0, days: 0 } : coverWithLeave(att, Math.min(att.leaveBalance ?? 0, rules.leaveDaysPerMonth ?? Infinity));
+    const adjusting = rules.adjustmentDays != null;
+    const covered = adjusting || rules.useLeaveFirst === false ? { absent: 0, halfDays: 0, days: 0 } : coverWithLeave(att, Math.min(att.leaveBalance ?? 0, rules.leaveDaysPerMonth ?? Infinity));
     attendanceCut.leaveDays = covered.days;
+    const earlyLeft = att.earlyLeft ?? 0;
+    // leave days count like absent days only with the adjustment, and never
+    // the unpaid leave days that proration has already left out of the pay
+    const leave = adjusting && rules.countLeaveDays ? Math.max(0, (att.leave ?? 0) - Math.max(0, input.unpaidDays)) : 0;
     const parts: Array<[keyof typeof ATTENDANCE_COMPONENTS, number, number]> = [
       ['absent', att.absent, (att.absent - covered.absent) * rules.absentDays],
+      ['leave', leave, leave * rules.absentDays],
       ['halfDays', att.halfDays, (att.halfDays - covered.halfDays) * rules.halfDayDays],
       ['lates', att.lates, rules.latesPerCut > 0 ? Math.floor(att.lates / rules.latesPerCut) * rules.lateCutDays : 0],
+      ['earlyLeft', earlyLeft, earlyLeft * (rules.earlyLeftDays ?? 0)],
     ];
+    if (adjusting) {
+      // the sheet's way: add everything up in days, take the adjustment off,
+      // and cut what is left, from the first reason down
+      const total = Math.round(parts.reduce((n, p) => n + p[2], 0) * 1000) / 1000;
+      let toCut = afterAdjustment(total, rules.adjustmentDays ?? 0, rules.ignorePartBelow);
+      attendanceCut.total = total;
+      attendanceCut.adjusted = Math.round((total - toCut) * 1000) / 1000;
+      for (const p of parts) {
+        const d = Math.min(p[2], toCut);
+        toCut = Math.round((toCut - d) * 1000) / 1000;
+        p[2] = d;
+      }
+    }
     let room = Math.max(0, grossA);
     for (const [key, times, days] of parts) {
-      attendanceCut[key] = times;
+      if (key !== 'leave' && key !== 'earlyLeft') attendanceCut[key] = times;
+      else if (times > 0) attendanceCut[key] = times;
       if (days <= 0) continue;
       const amount = Math.min(room, Math.round(daily * days));
       if (amount <= 0) continue;
@@ -386,13 +440,19 @@ export function computePayslip(input: EngineInput): EngineResult {
       attendanceCut.amount += amount;
       attendanceLines.push({ component: ATTENDANCE_COMPONENTS[key], amount });
     }
-    if (attendanceCut.amount > 0 || attendanceCut.leaveDays > 0) {
+    if (attendanceCut.amount > 0 || attendanceCut.leaveDays > 0 || (attendanceCut.adjusted ?? 0) > 0) {
       const said = [
         att.absent ? `${att.absent} absent` : '',
+        leave ? `${leave} on leave` : '',
         att.halfDays ? `${att.halfDays} half day${att.halfDays === 1 ? '' : 's'}` : '',
         att.lates ? `${att.lates} late` : '',
+        earlyLeft ? `${earlyLeft} left early` : '',
       ].filter(Boolean);
-      const fromLeave = attendanceCut.leaveDays > 0 ? `${attendanceCut.leaveDays} day${attendanceCut.leaveDays === 1 ? '' : 's'} taken from paid leave. ` : '';
+      const fromLeave = adjusting
+        ? `${attendanceCut.total} day${attendanceCut.total === 1 ? '' : 's'} in all, ${attendanceCut.adjusted} adjusted. `
+        : attendanceCut.leaveDays > 0
+          ? `${attendanceCut.leaveDays} day${attendanceCut.leaveDays === 1 ? '' : 's'} taken from paid leave. `
+          : '';
       warnings.push(`Attendance: ${said.join(', ')}. ${fromLeave}${attendanceCut.days} day${attendanceCut.days === 1 ? '' : 's'} of pay cut`);
     }
   }

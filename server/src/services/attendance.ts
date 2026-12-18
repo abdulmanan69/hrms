@@ -12,6 +12,7 @@
  *     working   today's shift day, with calls so far (never judged yet)
  *     leave     approved leave covers the day and there were no calls
  *     half_day  first → last call shorter than `halfDayBelowHours`
+ *     early_left  only set by hand: the person left before the shift ended
  *     late      first call later than shiftStart + lateAfterMinutes
  *               (only when shiftStart is set; no guessing)
  *     present   calls, none of the above
@@ -24,8 +25,8 @@
 import type { LeaveSettings } from './settings.js';
 import { addDays } from '../lib/dates.js';
 
-export type AttendanceStatus = 'present' | 'late' | 'half_day' | 'absent' | 'leave' | 'off' | 'working';
-export const MANUAL_STATUSES = ['present', 'late', 'half_day', 'absent', 'leave', 'off'] as const;
+export type AttendanceStatus = 'present' | 'late' | 'early_left' | 'half_day' | 'absent' | 'leave' | 'off' | 'working';
+export const MANUAL_STATUSES = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'] as const;
 
 export interface AttendanceSettings {
   /** IANA zone the shift times are in */
@@ -162,6 +163,7 @@ export function mergeFacts(rows: DayFacts[]): DayFacts | null {
 export const STATUS_LABEL: Record<AttendanceStatus, string> = {
   present: 'Present',
   late: 'Late',
+  early_left: 'Left early',
   half_day: 'Half day',
   absent: 'Absent',
   leave: 'Leave',

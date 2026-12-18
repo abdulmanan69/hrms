@@ -69,6 +69,21 @@ export interface AttendanceCutRules {
    * the rest of the absence is cut. Empty = as much as the person has left.
    */
   leaveDaysPerMonth?: number | null;
+  /** days of pay cut for one day the person left early; 0 or empty = not cut */
+  earlyLeftDays?: number;
+  /**
+   * The monthly adjustment: this many days come off the month's total for
+   * everyone before pay is cut (e.g. 2). When set it takes the place of
+   * "use paid leave first": no leave balance is needed or used.
+   */
+  adjustmentDays?: number | null;
+  /** with the adjustment: a leave day counts like an absent day, so the adjustment is the only paid leave */
+  countLeaveDays?: boolean;
+  /**
+   * With the adjustment: a part of a day smaller than this that is left over
+   * is not cut (0.75: 5.25 days cut 5, 5.75 days cut 5.75). Empty = every part is cut.
+   */
+  ignorePartBelow?: number | null;
 }
 
 export interface LeaveSettings {

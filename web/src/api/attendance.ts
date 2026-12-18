@@ -1,9 +1,9 @@
 /** Typed fetchers for attendance. Paths are relative to /api/v1. */
 import { api } from '../lib/api';
 
-export type AttendanceStatus = 'present' | 'late' | 'half_day' | 'absent' | 'leave' | 'off' | 'working';
+export type AttendanceStatus = 'present' | 'late' | 'early_left' | 'half_day' | 'absent' | 'leave' | 'off' | 'working';
 export type ManualStatus = Exclude<AttendanceStatus, 'working'>;
-export const MANUAL_STATUSES: ManualStatus[] = ['present', 'late', 'half_day', 'absent', 'leave', 'off'];
+export const MANUAL_STATUSES: ManualStatus[] = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'];
 
 export interface AttendanceSettings {
   timeZone: string;
@@ -29,6 +29,7 @@ export interface PersonDay {
 export interface Totals {
   present: number;
   late: number;
+  early_left: number;
   half_day: number;
   absent: number;
   leave: number;
@@ -77,6 +78,7 @@ export const attendanceApi = {
 export const STATUS_LABEL: Record<AttendanceStatus, string> = {
   present: 'Present',
   late: 'Late',
+  early_left: 'Left early',
   half_day: 'Half day',
   absent: 'Absent',
   leave: 'Leave',
@@ -88,6 +90,7 @@ export const STATUS_LABEL: Record<AttendanceStatus, string> = {
 export const STATUS_MARK: Record<AttendanceStatus, string> = {
   present: 'P',
   late: 'L',
+  early_left: 'E',
   half_day: 'H',
   absent: 'A',
   leave: 'V',
@@ -99,6 +102,7 @@ export const STATUS_MARK: Record<AttendanceStatus, string> = {
 export const STATUS_CELL: Record<AttendanceStatus, string> = {
   present: 'bg-good-soft text-good',
   late: 'bg-warn-soft text-warn',
+  early_left: 'bg-warn-soft text-warn',
   half_day: 'bg-warn-soft text-warn',
   absent: 'bg-bad-soft text-bad',
   leave: 'bg-brand-soft text-brand',

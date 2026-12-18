@@ -5,6 +5,7 @@
  *   GET    /attendance/people/:sipId?month=        one person's month (profile, self-service)
  *   PUT    /attendance/people/:sipId/:day          set a day by hand { status, note }
  *   DELETE /attendance/people/:sipId/:day          hand the day back to the dialer
+ *   PUT    /attendance/days                         set many days by hand in one go (a month's sheet)
  *   GET    /attendance/settings, PUT …             shift-day rules
  *
  * Systems report dialer activity through /connect/:system/attendance; the
@@ -136,7 +137,7 @@ export async function buildDays(tx: DbOrTx, people: Person[], from: string, to: 
 }
 
 export function totalsOf(days: PersonDay[]) {
-  const t = { present: 0, late: 0, half_day: 0, absent: 0, leave: 0, off: 0, working: 0, calls: 0, talkSec: 0 };
+  const t = { present: 0, late: 0, early_left: 0, half_day: 0, absent: 0, leave: 0, off: 0, working: 0, calls: 0, talkSec: 0 };
   for (const d of days) {
     if (d.status) t[d.status]++;
     t.calls += d.calls;
@@ -254,6 +255,54 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
       });
     }
     return { ok: true };
+  });
+
+  // A whole sheet at once: every day is set by hand, as PUT …/:day does, in one
+  // transaction and with one audit entry. People the company does not have are
+  // refused before anything is written.
+  app.put('/days', manage, async (req) => {
+    const body = z
+      .object({
+        days: z
+          .array(
+            z.object({
+              sipId: z.string().min(1),
+              day: z.string().refine(isISODate, 'Date is YYYY-MM-DD'),
+              status: z.enum(MANUAL_STATUSES),
+              note: z.string().trim().max(300).nullable().optional(),
+            }),
+          )
+          .min(1)
+          .max(5000),
+      })
+      .parse(req.body);
+    const sips = [...new Set(body.days.map((d) => d.sipId))];
+    const known = new Set((await db.select({ sipId: employees.sipId }).from(employees).where(inArray(employees.sipId, sips))).map((r) => r.sipId));
+    const unknown = sips.filter((s) => !known.has(s));
+    if (unknown.length) throw new NotFoundError(`No employee with ID ${unknown.slice(0, 10).join(', ')}`);
+    // the last row wins when a person-day comes twice
+    const rows = [...new Map(body.days.map((d) => [`${d.sipId} ${d.day}`, d])).values()];
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < rows.length; i += 500) {
+        await tx
+          .insert(attendanceDays)
+          .values(rows.slice(i, i + 500).map((d) => ({ sipId: d.sipId, day: d.day, source: 'manual', status: d.status, note: d.note ?? null, createdBy: req.auth.userId })))
+          .onConflictDoUpdate({
+            target: [attendanceDays.companyId, attendanceDays.sipId, attendanceDays.day, attendanceDays.source, attendanceDays.context],
+            set: { status: sql`excluded.status`, note: sql`excluded.note`, createdBy: req.auth.userId, updatedAt: new Date() },
+          });
+      }
+      const days = rows.map((d) => d.day).sort();
+      await writeAudit(tx, req, {
+        action: 'update',
+        entity: 'attendance_day',
+        entityId: `${days[0]}..${days[days.length - 1]}`,
+        summary: `set ${rows.length} attendance days by hand for ${sips.length} people (${days[0]} to ${days[days.length - 1]})`,
+        before: null,
+        after: { days: rows.length, people: sips.length, from: days[0], to: days[days.length - 1] },
+      });
+    });
+    return { ok: true, days: rows.length, people: sips.length };
   });
 
   app.get('/settings', async () => getSetting(db, 'attendance'));
