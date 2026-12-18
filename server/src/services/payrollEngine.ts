@@ -196,7 +196,7 @@ export const AUTO_C_COMPONENTS = ['Provident fund', 'EOBI', 'Withholding tax', '
 export const STANDARD_LINES: Record<'A' | 'B' | 'C', readonly string[]> = {
   A: ['Basic', 'House rent', 'Medical', 'Stipend'],
   B: ['Sales incentive', 'Fronter incentive', 'Overtime', 'Bonus', 'Arrears', 'Traveling allowance'],
-  C: ['Withholding tax', 'Provident fund', 'EOBI', 'Absent days', 'Half days', 'Late arrivals', 'Early leaving', 'Loan / advance'],
+  C: ['Withholding tax', 'Provident fund', 'EOBI', 'Absent days', 'Leave days', 'Half days', 'Late arrivals', 'Early leaving', 'Loan / advance'],
 };
 
 /** A payslip's lines with the standard ones added at zero where the payslip has none; standard lines first. */
@@ -415,31 +415,42 @@ export function computePayslip(input: EngineInput): EngineResult {
       ['lates', att.lates, rules.latesPerCut > 0 ? Math.floor(att.lates / rules.latesPerCut) * rules.lateCutDays : 0],
       ['earlyLeft', earlyLeft, earlyLeft * (rules.earlyLeftDays ?? 0)],
     ];
+    // with the adjustment: the rupees each reason is cut, worked out together so they add up
+    let shared: number[] | null = null;
     if (adjusting) {
       // the sheet's way: add everything up in days, take the adjustment off,
-      // and cut what is left, from the first reason down
+      // and cut what is left. The cut is shared over the reasons by the days
+      // each one added, so ten lates show as more than one half day.
       const total = Math.round(parts.reduce((n, p) => n + p[2], 0) * 1000) / 1000;
-      let toCut = afterAdjustment(total, rules.adjustmentDays ?? 0, rules.ignorePartBelow);
+      const toCut = afterAdjustment(total, rules.adjustmentDays ?? 0, rules.ignorePartBelow);
       attendanceCut.total = total;
       attendanceCut.adjusted = Math.round((total - toCut) * 1000) / 1000;
-      for (const p of parts) {
-        const d = Math.min(p[2], toCut);
-        toCut = Math.round((toCut - d) * 1000) / 1000;
-        p[2] = d;
+      const whole = Math.round(daily * toCut);
+      const exact = parts.map((p) => (total > 0 ? (whole * p[2]) / total : 0));
+      shared = exact.map((x) => Math.floor(x));
+      // the rupees lost to rounding down go to the largest remainders
+      let rest = whole - shared.reduce((n, x) => n + x, 0);
+      const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0]);
+      for (const [, i] of order) {
+        if (rest <= 0) break;
+        shared[i]++;
+        rest--;
       }
+      for (const p of parts) p[2] = total > 0 ? (p[2] * toCut) / total : 0;
     }
     let room = Math.max(0, grossA);
-    for (const [key, times, days] of parts) {
+    parts.forEach(([key, times, days], i) => {
       if (key !== 'leave' && key !== 'earlyLeft') attendanceCut[key] = times;
       else if (times > 0) attendanceCut[key] = times;
-      if (days <= 0) continue;
-      const amount = Math.min(room, Math.round(daily * days));
-      if (amount <= 0) continue;
+      if (days <= 0) return;
+      const amount = Math.min(room, shared ? shared[i] : Math.round(daily * days));
+      if (amount <= 0) return;
       room -= amount;
       attendanceCut.days += days;
       attendanceCut.amount += amount;
       attendanceLines.push({ component: ATTENDANCE_COMPONENTS[key], amount });
-    }
+    });
+    attendanceCut.days = Math.round(attendanceCut.days * 1000) / 1000;
     if (attendanceCut.amount > 0 || attendanceCut.leaveDays > 0 || (attendanceCut.adjusted ?? 0) > 0) {
       const said = [
         att.absent ? `${att.absent} absent` : '',

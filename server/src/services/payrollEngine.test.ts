@@ -418,6 +418,14 @@ describe('the monthly adjustment', () => {
     expect(run({ absent: 2, halfDays: 0, lates: 0, leave: 5 })).toMatchObject({ total: 7, days: 5, amount: 10_000, leave: 5 });
   });
 
+  it('shares the cut over the reasons by the days each one added', () => {
+    const r = computePayslip(input({ structures: [s], settings: rules, attendance: { absent: 4, halfDays: 1, lates: 10, earlyLeft: 1 } }));
+    const of = (c: string) => r.lines.find((l) => l.component === c)?.amount ?? 0;
+    // 10,000 over 4 : 0.5 : 2.5 : 0.25 days out of 7.25
+    expect([of('Absent days'), of('Half days'), of('Late arrivals'), of('Early leaving')]).toEqual([5_517, 690, 3_448, 345]);
+    expect(of('Absent days') + of('Half days') + of('Late arrivals') + of('Early leaving')).toBe(10_000);
+  });
+
   it('cuts nothing when the adjustment covers the month, whatever leave balance there is', () => {
     expect(run({ absent: 2, halfDays: 0, lates: 0, leaveBalance: 0 })).toMatchObject({ total: 2, adjusted: 2, days: 0, amount: 0, leaveDays: 0 });
     expect(run({ absent: 0, halfDays: 1, lates: 1 })).toMatchObject({ total: 0.75, adjusted: 0.75, days: 0, amount: 0 });
