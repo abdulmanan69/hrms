@@ -113,6 +113,13 @@
       "when": 1797273856868,
       "tag": "0015_org-structure",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797576711140,
+      "tag": "0016_attendance-left-early",
+      "breakpoints": true
     }
   ]
 }
