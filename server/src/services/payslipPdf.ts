@@ -57,7 +57,8 @@ const BRAND = '#3B4A9F';
 
 const pkr = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 0 });
 const money = (n: number) => pkr.format(Math.round(n));
-const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+// quarter days are real figures here (a late is 0.25 of a day): 7.25, not 7.3
+const num = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const monthLabel = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 const day = (iso: string) => `${SHORT[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}, ${iso.slice(0, 4)}`;
 const dayShort = (iso: string) => `${SHORT[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
@@ -246,11 +247,11 @@ function drawPayslip(doc: PDFKit.PDFDocument, p: PayslipPdfData): void {
     ...(at?.adjusted != null
       ? ([
           ['Leave days', num(at.leave ?? 0)],
-          ['Total, days', num(at.total ?? 0)],
-          ['Adjusted, days', num(at.adjusted)],
+          ['Total', num(at.total ?? 0)],
+          ['Adjusted', num(at.adjusted)],
         ] as Array<[string, string]>)
       : ([['From paid leave', at ? num(at.leaveDays) : dash]] as Array<[string, string]>)),
-    ['Days of pay cut', at ? num(at.days) : dash],
+    [at?.adjusted != null ? 'Days cut' : 'Days of pay cut', at ? num(at.days) : dash],
     ['Amount cut', at ? money(at.amount) : dash],
   ]);
 

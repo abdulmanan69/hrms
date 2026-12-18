@@ -9,10 +9,10 @@ export function money(value: number | null | undefined): string {
   return pkr.format(Math.round(value));
 }
 
-/** Leave days: 2 → "2", 1.5 → "1.5" */
+/** Days: 2 → "2", 1.5 → "1.5", 7.25 → "7.25" (a late arrival is a quarter of a day) */
 export function days(value: number | null | undefined): string {
   if (value == null) return '—';
-  return num1.format(value);
+  return String(Math.round(value * 100) / 100);
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
