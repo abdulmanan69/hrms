@@ -21,6 +21,7 @@ import {
 import { assertCanReadEmployee, can, requirePermission, requireSelf } from '../auth/plugin.js';
 import { invalidateAuthCache, type AuthContext } from '../auth/session.js';
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
+import { isISODate } from '../lib/dates.js';
 import { writeAudit } from '../lib/audit.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { sendCsv, toCsv } from '../lib/csv.js';
@@ -537,8 +538,14 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/:sipId/deactivate', manage, async (req) => {
     const { sipId } = sipParams.parse(req.params);
-    const { reason } = z.object({ reason: z.string({ required_error: 'Give a reason for deactivating' }).trim().min(3, 'Give a reason for deactivating').max(500) }).parse(req.body ?? {});
-    await db.transaction((tx) => changeStatus(tx, req, sipId, 'deactivate', reason));
+    const { reason, lastWorkingDay } = z
+      .object({
+        reason: z.string({ required_error: 'Give a reason for deactivating' }).trim().min(3, 'Give a reason for deactivating').max(500),
+        /** the last day worked, when the person left before today */
+        lastWorkingDay: z.string().refine(isISODate, 'Date is YYYY-MM-DD').nullish(),
+      })
+      .parse(req.body ?? {});
+    await db.transaction((tx) => changeStatus(tx, req, sipId, 'deactivate', reason, false, lastWorkingDay ?? null));
     return employeeDetail(db, req.auth, sipId);
   });
 

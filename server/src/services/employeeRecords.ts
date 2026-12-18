@@ -26,7 +26,8 @@ import {
 import { invalidateAuthCache, type AuthContext } from '../auth/session.js';
 import { can } from '../auth/plugin.js';
 import { notify, writeAudit } from '../lib/audit.js';
-import { ConflictError, NotFoundError } from '../lib/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
+import { todayISO } from '../lib/dates.js';
 import { activationBlockers } from './employees.js';
 import { fullName, userIdForSip } from './people.js';
 import { recordsElsewhere } from './elsewhere.js';
@@ -510,22 +511,31 @@ export async function changeStatus(
   reason?: string | null,
   /** activate although the CNIC copy or signed contract is not on file yet; the audit row says so */
   withoutDocuments = false,
+  /** deactivate: the last day the person worked ('YYYY-MM-DD'), when that is not today; payroll pays nothing after it */
+  lastWorkingDay?: string | null,
 ): Promise<Employee> {
   const before = await loadEmployee(tx, sipId);
   const name = fullName(before);
 
   if (op === 'deactivate') {
     if (before.status === 'inactive') throw new ConflictError(`${name} is already inactive`);
+    if (lastWorkingDay) {
+      if (lastWorkingDay > todayISO()) throw new ValidationError('The last working day cannot be after today');
+      if (lastWorkingDay < before.dateOfJoining) throw new ValidationError(`The last working day cannot be before ${name} joined (${before.dateOfJoining})`);
+    }
+    // an earlier last day is kept as noon UTC of that day, which is the same
+    // date in the business time zone
+    const leftAt = lastWorkingDay && lastWorkingDay < todayISO() ? new Date(`${lastWorkingDay}T12:00:00Z`) : new Date();
     const [after] = await tx
       .update(employees)
-      .set({ status: 'inactive', deactivatedAt: new Date(), updatedAt: new Date() })
+      .set({ status: 'inactive', deactivatedAt: leftAt, updatedAt: new Date() })
       .where(eq(employees.sipId, sipId))
       .returning();
     await writeAudit(tx, actor, {
       action: 'deactivate',
       entity: 'employee',
       entityId: sipId,
-      summary: reason ? `deactivated ${name}: ${reason}` : `deactivated ${name}`,
+      summary: `deactivated ${name}${lastWorkingDay ? `, last working day ${lastWorkingDay}` : ''}${reason ? `: ${reason}` : ''}`,
       before: { status: before.status, deactivatedAt: before.deactivatedAt },
       after: { status: after.status, deactivatedAt: after.deactivatedAt, reason: reason ?? null },
     });

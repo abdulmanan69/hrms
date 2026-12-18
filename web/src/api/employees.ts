@@ -241,7 +241,8 @@ export const employeesApi = {
   changeSipId: (sipId: string, newSipId: string) => api<EmployeeDetail>(`/employees/${enc(sipId)}/change-sip-id`, { method: 'POST', body: { newSipId } }),
   update: (sipId: string, body: EmployeeInput) => api<EmployeeDetail>(`/employees/${enc(sipId)}`, { method: 'PATCH', body }),
   activate: (sipId: string) => api<EmployeeDetail>(`/employees/${enc(sipId)}/activate`, { method: 'POST' }),
-  deactivate: (sipId: string, reason: string) => api<EmployeeDetail>(`/employees/${enc(sipId)}/deactivate`, { method: 'POST', body: { reason } }),
+  deactivate: (sipId: string, reason: string, lastWorkingDay?: string | null) =>
+    api<EmployeeDetail>(`/employees/${enc(sipId)}/deactivate`, { method: 'POST', body: { reason, lastWorkingDay: lastWorkingDay || null } }),
   reactivate: (sipId: string, reason?: string) =>
     api<EmployeeDetail>(`/employees/${enc(sipId)}/reactivate`, { method: 'POST', body: reason ? { reason } : {} }),
   bulkStatus: (sipIds: string[], action: 'activate' | 'deactivate', reason?: string) =>

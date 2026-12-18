@@ -281,10 +281,13 @@ export function ReasonModal({
   error,
   onClose,
   onConfirm,
+  extra,
 }: {
   open: boolean;
   title: string;
   body: ReactNode;
+  /** more fields, shown above the reason */
+  extra?: ReactNode;
   confirmLabel: string;
   busy: boolean;
   error?: string | null;
@@ -319,6 +322,7 @@ export function ReasonModal({
     >
       <div className="text-sm text-ink-2">{body}</div>
       <div className="mt-4 space-y-3">
+        {extra}
         <PickOrType
           list="deactivationReasons"
           label="Reason"

@@ -55,6 +55,7 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
   const showAttendance = can('attendance.view') || can('team.view') || own;
   const [tab, setTab] = useState<Tab>('details');
   const [deactivating, setDeactivating] = useState(false);
+  const [lastDay, setLastDay] = useState('');
   const [changingSip, setChangingSip] = useState(false);
   const [reactivating, setReactivating] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -68,7 +69,7 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
     onError: (e) => toast(e.message, 'bad'),
   });
   const deactivate = useMutation({
-    mutationFn: (reason: string) => employeesApi.deactivate(emp.sipId, reason),
+    mutationFn: (reason: string) => employeesApi.deactivate(emp.sipId, reason, lastDay || null),
     onSuccess: () => {
       invalidate();
       setDeactivating(false);
@@ -262,16 +263,25 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
         title={`Deactivate ${emp.name}`}
         body={
           <>
-            {emp.name} leaves payroll and leave from today. Nothing is deleted and the record can be reactivated.
+            {emp.name} leaves payroll and leave from {lastDay ? 'the day after the last working day' : 'today'}. Nothing is deleted and the record can be
+            reactivated.
             {emp.directReports.filter((r) => r.status === 'active').length > 0 &&
               ` ${emp.directReports.filter((r) => r.status === 'active').length} people report to them; pick a new manager for them afterwards.`}
           </>
+        }
+        extra={
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-ink-2">Last working day</span>
+            <input type="date" className="input" max={new Date().toISOString().slice(0, 10)} value={lastDay} onChange={(e) => setLastDay(e.target.value)} />
+            <span className="mt-1 block text-xs text-ink-3">Leave empty when it is today. Payroll pays nothing after this day</span>
+          </label>
         }
         confirmLabel="Deactivate"
         busy={deactivate.isPending}
         error={deactivate.error?.message}
         onClose={() => {
           setDeactivating(false);
+          setLastDay('');
           deactivate.reset();
         }}
         onConfirm={(reason) => deactivate.mutate(reason)}
