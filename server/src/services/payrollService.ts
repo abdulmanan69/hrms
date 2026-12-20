@@ -25,7 +25,8 @@ import { leaveLedger } from '../db/schema.js';
 import { unpaidDaysByMonth } from './leaveUnpaid.js';
 import { fullName, userIdForSip, userIdsWithPermission } from './people.js';
 import { getSetting, type IncentiveSettings, type LeaveSettings, type PayrollSettings } from './settings.js';
-import { incentiveAdditions, incentiveOf, salesCounts, type RoleCounts } from './sales.js';
+import { incentiveAdditions, incentiveOf, rewardsFor } from './sales.js';
+import { CANCELLED_COMPONENT, type PersonRewards, type RewardDetail } from './clientRewards.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -262,6 +263,8 @@ export interface PayslipSnapshot {
   warnings: string[];
   /** confirmed sales this month and the incentive they earned, when any */
   sales?: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number };
+  /** the client-wise rewards and the cancelled-sale deduction, each with its working */
+  rewards?: RewardDetail[];
   /** pay that tax was worked on this month */
   taxable?: number;
   medicalExempt?: number;
@@ -309,8 +312,8 @@ export async function computeAndSave(
   ctx: PayrollContext,
   /** unpaid leave days this month; looked up with unpaidDaysByMonth when omitted */
   unpaidDays?: number,
-  /** confirmed sales this month by role; looked up when omitted */
-  saleCounts?: RoleCounts,
+  /** the month's counted sales and client rewards; looked up when omitted */
+  saleRewards?: PersonRewards,
   /** the month's attendance; looked up when omitted and the company cuts pay for it */
   attendance?: EngineAttendance,
 ): Promise<{ payslipId: number; result: EngineResult }> {
@@ -330,7 +333,9 @@ export async function computeAndSave(
     .orderBy(asc(salaryStructures.effectiveFrom));
   const unpaid = unpaidDays ?? (await unpaidDaysByMonth(tx, run.periodMonth, [sipId])).get(sipId) ?? 0;
   const loan = await loanPosition(tx, sipId);
-  const counts = saleCounts ?? (await salesCounts(tx, run.periodMonth, [sipId])).get(sipId);
+  const rewards = saleRewards ?? (await rewardsFor(tx, run.periodMonth, ctx.incentives, [sipId])).get(sipId);
+  const counts = rewards?.counts;
+  const pays = ctx.incentives.includeInPayroll;
   const att = ctx.payroll.attendance?.enabled ? (attendance ?? (await attendanceCounts(tx, run.periodMonth, [sipId])).get(sipId) ?? null) : null;
   const taxYear = ctx.payroll.taxMethod === 'monthly' ? null : await taxYearSoFar(tx, run.periodMonth, sipId);
   // absences use up paid leave first: the engine needs to know how much is left
@@ -362,7 +367,8 @@ export async function computeAndSave(
     holidays: ctx.leave.holidays,
     loan,
     manualLines: manual.map((l) => ({ section: l.section as 'B' | 'C', component: l.component, amount: l.amount })),
-    autoAdditions: incentiveAdditions(counts, ctx.incentives),
+    autoAdditions: incentiveAdditions(counts, ctx.incentives, rewards),
+    autoDeductions: pays && rewards && rewards.deduction > 0 ? [{ component: CANCELLED_COMPONENT, amount: rewards.deduction }] : [],
     attendance: att,
     taxYear,
   });
@@ -404,6 +410,7 @@ export async function computeAndSave(
           },
         }
       : {}),
+    ...(pays && rewards && rewards.details.length ? { rewards: rewards.details } : {}),
   };
   const values = {
     currentSalaryDays: result.currentSalaryDays,
@@ -446,10 +453,10 @@ export async function computeRun(
   const { sipIds, skipped } = await eligibleFor(tx, run.periodMonth);
   const negative: Array<{ sipId: string; name: string; net: number }> = [];
   const unpaid = sipIds.length ? await unpaidDaysByMonth(tx, run.periodMonth, sipIds) : new Map<string, number>();
-  const sold = await salesCounts(tx, run.periodMonth, sipIds);
+  const sold = await rewardsFor(tx, run.periodMonth, ctx.incentives, sipIds);
   const seen = ctx.payroll.attendance?.enabled ? await attendanceCounts(tx, run.periodMonth, sipIds) : new Map<string, EngineAttendance>();
   for (const sipId of sipIds) {
-    const { result } = await computeAndSave(tx, run, sipId, ctx, unpaid.get(sipId) ?? 0, sold.get(sipId) ?? { closer: 0, fronter: 0 }, seen.get(sipId));
+    const { result } = await computeAndSave(tx, run, sipId, ctx, unpaid.get(sipId) ?? 0, sold.get(sipId) ?? { counts: { closer: 0, fronter: 0 }, additions: [], deduction: 0, details: [] }, seen.get(sipId));
     if (result.net < 0) negative.push({ sipId, name: '', net: result.net });
   }
   const stale = await tx

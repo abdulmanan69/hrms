@@ -119,6 +119,53 @@ export interface IncentiveSettings {
   includeInPayroll: boolean;
 }
 
+/** Reached at `from` and above: the highest tier reached pays its amount (PKR). */
+export interface RewardTier {
+  from: number;
+  amount: number;
+}
+
+/** A discount of `upTo` or less earns `amount` (PKR); the lowest tier that fits pays. */
+export interface DiscountTier {
+  upTo: number;
+  amount: number;
+}
+
+/**
+ * What the sales of one client (or all), one role (or both) and named people
+ * (or everyone) earn on top of the normal incentive (services/clientRewards.ts).
+ */
+export interface RewardRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** the client's name as the sales carry it; empty = every client */
+  client: string;
+  role: 'closer' | 'fronter' | 'all';
+  /** the people it is for; empty = everyone */
+  sipIds: string[];
+  /** a sale cancelled within this many days earns nothing; null = whenever it is cancelled */
+  daysLimit: number | null;
+  /** % of the normal incentive these sales earned, paid on top; 0 = none */
+  rewardPct: number;
+  /** by the number of sales made in the month, cancelled ones included */
+  grossTiers: RewardTier[];
+  /** per sale, by the discount given */
+  discountTiers: DiscountTier[];
+  /** the discount reward is paid on this month's sales, or on last month's */
+  discountOn: 'current' | 'last';
+  /** per sale, by its down payment as a % of the sale value, once the first monthly payment is received */
+  dpPctTiers: RewardTier[];
+  /** by the total down payment of last month's sales */
+  dpTargetTiers: RewardTier[];
+  /** take back the incentive of an earlier month's sale when it is cancelled within the days limit */
+  deductCancelled: boolean;
+}
+
+export interface RewardSettings {
+  rules: RewardRule[];
+}
+
 export interface CompanySettings {
   name: string;
   currency: string;
@@ -150,6 +197,8 @@ export const DEFAULT_SETTINGS = {
     fronter: { mode: 'reached', slabs: [] },
     includeInPayroll: true,
   } satisfies IncentiveSettings as IncentiveSettings,
+  // no rules = sales earn the normal incentive only, and a cancelled sale still counts
+  saleRewards: { rules: [] } satisfies RewardSettings as RewardSettings,
   company: { name: 'WaveTech', currency: 'PKR' } satisfies CompanySettings as CompanySettings,
   attendance: DEFAULT_ATTENDANCE as AttendanceSettings,
   salaryComponents: DEFAULT_SALARY_COMPONENTS as SalaryComponentSettings,

@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import { computeRewards, counted, countedSales, discountAmount, ruleFor, tierAmount, type RewardSale } from './clientRewards.js';
+import type { IncentiveSettings, RewardRule } from './settings.js';
+
+const plan: IncentiveSettings = {
+  closer: { mode: 'reached', slabs: [{ from: 1, rate: 1000 }] },
+  fronter: { mode: 'reached', slabs: [{ from: 1, rate: 200 }] },
+  includeInPayroll: true,
+};
+
+const rule = (over: Partial<RewardRule> = {}): RewardRule => ({
+  id: 'r1',
+  name: 'Acme',
+  enabled: true,
+  client: 'Acme',
+  role: 'all',
+  sipIds: [],
+  daysLimit: 30,
+  rewardPct: 0,
+  grossTiers: [],
+  discountTiers: [],
+  discountOn: 'last',
+  dpPctTiers: [],
+  dpTargetTiers: [],
+  deductCancelled: true,
+  ...over,
+});
+
+let nextId = 1;
+const sale = (saleDate: string, over: Partial<RewardSale> = {}): RewardSale => ({
+  id: nextId++,
+  sipId: 'W1',
+  role: 'closer',
+  saleDate,
+  client: 'Acme',
+  value: 1000,
+  discount: null,
+  downPayment: null,
+  cancelledOn: null,
+  firstPaymentOn: null,
+  ...over,
+});
+
+describe('which rule a sale follows', () => {
+  it('prefers named people, then one client, then one role', () => {
+    const all = rule({ id: 'all', client: '' });
+    const client = rule({ id: 'client' });
+    const person = rule({ id: 'person', client: '', sipIds: ['W1'] });
+    expect(ruleFor(sale('2026-11-03'), [all, client])?.id).toBe('client');
+    expect(ruleFor(sale('2026-11-03'), [all, client, person])?.id).toBe('person');
+    expect(ruleFor(sale('2026-11-03', { client: 'Other' }), [client])).toBeNull();
+    expect(ruleFor(sale('2026-11-03', { client: ' acme ' }), [client])?.id).toBe('client');
+    expect(ruleFor(sale('2026-11-03'), [rule({ enabled: false })])).toBeNull();
+  });
+});
+
+describe('tiers', () => {
+  it('pays the highest step reached', () => {
+    const t = [{ from: 5, amount: 1000 }, { from: 10, amount: 3000 }];
+    expect(tierAmount(t, 4)).toBe(0);
+    expect(tierAmount(t, 5)).toBe(1000);
+    expect(tierAmount(t, 12)).toBe(3000);
+  });
+  it('pays the lowest discount step the discount fits under', () => {
+    const t = [{ upTo: 0, amount: 500 }, { upTo: 10, amount: 200 }];
+    expect(discountAmount(t, 0)).toBe(500);
+    expect(discountAmount(t, 7)).toBe(200);
+    expect(discountAmount(t, 11)).toBe(0);
+  });
+});
+
+describe('cancelled sales', () => {
+  it('a sale without a rule counts even when cancelled', () => {
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-05' }), null, '2026-11-30')).toBe(true);
+  });
+  it('does not count when cancelled within the days limit, counts after it', () => {
+    const r = rule({ daysLimit: 10 });
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-13' }), r, '2026-11-30')).toBe(false);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-14' }), r, '2026-11-30')).toBe(true);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-20' }), rule({ daysLimit: null }), '2026-11-30')).toBe(false);
+  });
+  it('leaves the month it was sold in alone when cancelled later, and takes the incentive back that month', () => {
+    const rules = [rule()];
+    const sales = [sale('2026-11-03'), sale('2026-11-20', { cancelledOn: '2026-12-05' })];
+    expect(countedSales('2026-11', sales, rules).closer).toBe(2);
+    const dec = computeRewards('2026-12', sales, plan, { rules });
+    expect(dec.deduction).toBe(1000);
+    expect(dec.details.find((d) => d.kind === 'cancelled')?.basis).toBe('1 sale of 2026-11 cancelled');
+    // only in the month of the cancellation
+    expect(computeRewards('2027-01', sales, plan, { rules }).deduction).toBe(0);
+  });
+  it('takes nothing back when the rule does not, or when the limit has passed', () => {
+    const sales = [sale('2026-11-03', { cancelledOn: '2026-12-20' })];
+    expect(computeRewards('2026-12', sales, plan, { rules: [rule({ deductCancelled: false })] }).deduction).toBe(0);
+    expect(computeRewards('2026-12', sales, plan, { rules: [rule({ daysLimit: 30 })] }).deduction).toBe(0);
+    expect(computeRewards('2026-12', sales, plan, { rules: [rule({ daysLimit: 60 })] }).deduction).toBe(1000);
+  });
+  it('takes back by the slab the month falls to', () => {
+    const slabs: IncentiveSettings = { ...plan, closer: { mode: 'reached', slabs: [{ from: 1, rate: 300 }, { from: 3, rate: 500 }] } };
+    const sales = [sale('2026-11-03'), sale('2026-11-04'), sale('2026-11-20', { cancelledOn: '2026-12-05' })];
+    // 3 × 500 = 1,500 was earned; 2 × 300 = 600 is right
+    expect(computeRewards('2026-12', sales, slabs, { rules: [rule()] }).deduction).toBe(900);
+  });
+});
+
+describe('this month rewards', () => {
+  it('pays a percent of the incentive for the share of the client, and a reward by sales made', () => {
+    const rules = [rule({ rewardPct: 10, grossTiers: [{ from: 3, amount: 5000 }] })];
+    const sales = [
+      sale('2026-11-03'),
+      sale('2026-11-04'),
+      sale('2026-11-05', { cancelledOn: '2026-11-10' }),
+      sale('2026-11-06', { client: 'Other' }),
+    ];
+    const r = computeRewards('2026-11', sales, plan, { rules });
+    expect(r.counts.closer).toBe(3);
+    // 3 counted sales earn 3,000; 2 are Acme's: 10% of 2,000
+    expect(r.additions).toEqual([
+      { component: 'Client reward', amount: 200 },
+      { component: 'Gross sales reward', amount: 5000 },
+    ]);
+  });
+  it('pays the discount reward on this month or on last month', () => {
+    const tiers = [{ upTo: 0, amount: 500 }, { upTo: 10, amount: 200 }];
+    const sales = [sale('2026-11-03', { discount: 0 }), sale('2026-11-04', { discount: 8 }), sale('2026-11-05', { discount: 25 }), sale('2026-11-06')];
+    const now = computeRewards('2026-11', sales, plan, { rules: [rule({ discountTiers: tiers, discountOn: 'current' })] });
+    expect(now.additions).toEqual([{ component: 'Discount reward', amount: 700 }]);
+    const later = [rule({ discountTiers: tiers, discountOn: 'last' })];
+    expect(computeRewards('2026-11', sales, plan, { rules: later }).additions).toEqual([]);
+    expect(computeRewards('2026-12', sales, plan, { rules: later }).additions).toEqual([{ component: 'Discount reward', amount: 700 }]);
+  });
+});
+
+describe('down payment rewards', () => {
+  it('pays by the down payment percent in the month the first payment is received', () => {
+    const rules = [rule({ dpPctTiers: [{ from: 20, amount: 1000 }, { from: 50, amount: 2500 }] })];
+    const sales = [
+      sale('2026-10-10', { downPayment: 300, firstPaymentOn: '2026-12-02' }),
+      sale('2026-11-10', { downPayment: 600, firstPaymentOn: '2026-12-09' }),
+      sale('2026-11-11', { downPayment: 100, firstPaymentOn: '2026-12-09' }),
+      sale('2026-11-12', { downPayment: 900 }),
+    ];
+    expect(computeRewards('2026-12', sales, plan, { rules }).additions).toEqual([{ component: 'Down payment reward', amount: 3500 }]);
+    expect(computeRewards('2026-11', sales, plan, { rules }).additions).toEqual([]);
+  });
+  it('pays by the total down payment of last month', () => {
+    const rules = [rule({ dpTargetTiers: [{ from: 1000, amount: 4000 }] })];
+    const sales = [sale('2026-11-10', { downPayment: 600 }), sale('2026-11-11', { downPayment: 500 }), sale('2026-12-01', { downPayment: 5000 })];
+    expect(computeRewards('2026-12', sales, plan, { rules }).additions).toEqual([{ component: 'Down payment reward', amount: 4000 }]);
+    expect(computeRewards('2026-11', sales, plan, { rules }).additions).toEqual([]);
+  });
+});
+
+describe('who a rule is for', () => {
+  it('pays only the named people and role', () => {
+    const rules = [rule({ sipIds: ['W2'], role: 'closer', grossTiers: [{ from: 1, amount: 900 }] })];
+    expect(computeRewards('2026-11', [sale('2026-11-03')], plan, { rules }).additions).toEqual([]);
+    expect(computeRewards('2026-11', [sale('2026-11-03', { sipId: 'W2' })], plan, { rules }).additions).toEqual([{ component: 'Gross sales reward', amount: 900 }]);
+    expect(computeRewards('2026-11', [sale('2026-11-03', { sipId: 'W2', role: 'fronter' })], plan, { rules }).additions).toEqual([]);
+  });
+  it('changes nothing when there are no rules', () => {
+    const r = computeRewards('2026-12', [sale('2026-12-03', { cancelledOn: '2026-12-04' }), sale('2026-11-03', { cancelledOn: '2026-12-04' })], plan, { rules: [] });
+    expect(r).toEqual({ counts: { closer: 1, fronter: 0, days: { closer: [1], fronter: [] } }, additions: [], deduction: 0, details: [] });
+  });
+});

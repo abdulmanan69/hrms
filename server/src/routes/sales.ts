@@ -5,7 +5,10 @@
  *   GET  /sales?month=&sipId=…          the sales themselves
  *   POST /sales                         record a sale by hand (closer, optional fronter)
  *   POST /sales/:id/void | /restore     take a sale out of the count, or put it back
+ *   PUT  /sales/:id/details             client, discount, down payment, cancelled on, first payment on
  *   GET  /sales/plan, PUT /sales/plan   incentive slabs per role
+ *   GET  /sales/rewards, PUT /sales/rewards   client-wise reward rules
+ *   GET  /sales/clients                 the client names sales carry
  *   GET  /sales/people/:sipId?month=    one person's month (profile, self-service)
  *
  * Systems such as VICIdial report sales through /connect/:system/sales.
@@ -24,7 +27,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { employeeNameSql } from '../services/people.js';
 import { closedMonths, incentiveOf, salesCounts } from '../services/sales.js';
-import { getSetting, setSetting, type IncentiveSettings } from '../services/settings.js';
+import { getSetting, setSetting, type IncentiveSettings, type RewardSettings } from '../services/settings.js';
 import { monthLabel, pkr } from '../services/payrollService.js';
 
 const month = z.string().refine(isMonth, 'Month is YYYY-MM');
@@ -40,6 +43,47 @@ const planSchema = z.object({
     .refine((s) => new Set(s.map((x) => x.from)).size === s.length, 'Two slabs start at the same number of sales'),
 });
 const incentiveSchema = z.object({ closer: planSchema, fronter: planSchema, includeInPayroll: z.boolean() });
+
+const pkrAmount = z.number().int().min(0).max(100_000_000);
+const tiers = z
+  .array(z.object({ from: z.number().min(0).max(1_000_000_000), amount: pkrAmount }))
+  .max(20)
+  .refine((t) => new Set(t.map((x) => x.from)).size === t.length, 'Two steps start at the same number');
+const rewardSchema = z.object({
+  rules: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(40),
+        name: z.string().trim().min(1, 'Every rule needs a name').max(80),
+        enabled: z.boolean(),
+        client: z.string().trim().max(120),
+        role: z.enum(['closer', 'fronter', 'all']),
+        sipIds: z.array(z.string().trim().min(1)).max(500),
+        daysLimit: z.number().int().min(0).max(3650).nullable(),
+        rewardPct: z.number().min(0).max(1000),
+        grossTiers: tiers,
+        discountTiers: z
+          .array(z.object({ upTo: z.number().min(0).max(1_000_000_000), amount: pkrAmount }))
+          .max(20)
+          .refine((t) => new Set(t.map((x) => x.upTo)).size === t.length, 'Two discount steps have the same limit'),
+        discountOn: z.enum(['current', 'last']),
+        dpPctTiers: tiers,
+        dpTargetTiers: tiers,
+        deductCancelled: z.boolean(),
+      }),
+    )
+    .max(200)
+    .refine((r) => new Set(r.map((x) => x.id)).size === r.length, 'Two rules have the same id'),
+});
+
+/** The details a reward rule looks at; a key left out is not changed. */
+const detailFields = {
+  client: z.string().trim().max(120).nullable().optional(),
+  discount: z.number().min(0).max(1_000_000_000).nullable().optional(),
+  downPayment: z.number().min(0).max(1_000_000_000).nullable().optional(),
+  cancelledOn: isoDate.nullable().optional(),
+  firstPaymentOn: isoDate.nullable().optional(),
+};
 
 /** Which sales rows the caller may see: all, their team and themselves, or nothing. */
 function scope(auth: AuthContext): SQL | undefined {
@@ -68,6 +112,11 @@ const rowSelect = {
   externalUser: sales.externalUser,
   reference: sales.reference,
   amount: sales.amount,
+  client: sales.client,
+  discount: sales.discount,
+  downPayment: sales.downPayment,
+  cancelledOn: sales.cancelledOn,
+  firstPaymentOn: sales.firstPaymentOn,
   note: sales.note,
   status: sales.status,
   voidReason: sales.voidReason,
@@ -197,6 +246,9 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
         reference: z.string().trim().max(120).optional().nullable(),
         amount: z.number().int().min(0).max(1_000_000_000).optional().nullable(),
         note: z.string().trim().max(500).optional().nullable(),
+        client: detailFields.client,
+        discount: detailFields.discount,
+        downPayment: detailFields.downPayment,
       })
       .parse(req.body);
     if (body.saleDate > todayISO()) throw new ValidationError('The sale date is in the future');
@@ -217,6 +269,9 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
           source: 'manual',
           reference: body.reference || null,
           amount: i === 0 ? (body.amount ?? null) : null,
+          client: body.client || null,
+          discount: body.discount ?? null,
+          downPayment: body.downPayment ?? null,
           note: body.note || null,
           createdBy: req.auth.userId,
         })),
@@ -262,6 +317,78 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/:id/void', manage, (req) => setStatus(req, 'void'));
   app.post('/:id/restore', manage, (req) => setStatus(req, 'confirmed'));
+
+  /**
+   * The details the reward rules look at. A sale a system reported has a
+   * closer row and a fronter row: both take the change. Allowed in a closed
+   * month too, because a cancellation or a first payment comes later; the
+   * approved payslips keep their amounts.
+   */
+  app.put('/:id/details', manage, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const body = z.object(detailFields).parse(req.body);
+    const [row] = await db.select({ s: sales, name: employeeNameSql }).from(sales).innerJoin(employees, eq(sales.sipId, employees.sipId)).where(eq(sales.id, id));
+    if (!row) throw new NotFoundError('Sale not found');
+    for (const k of ['cancelledOn', 'firstPaymentOn'] as const) {
+      const d = body[k];
+      if (!d) continue;
+      if (d < row.s.saleDate) throw new ValidationError(`${k === 'cancelledOn' ? 'The cancellation' : 'The first payment'} is before the sale date`);
+      if (d > todayISO()) throw new ValidationError(`${k === 'cancelledOn' ? 'The cancellation' : 'The first payment'} is in the future`);
+    }
+    const set = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined).map(([k, v]) => [k, v === '' ? null : v]));
+    if (Object.keys(set).length === 0) return { data: row.s };
+    const pair = row.s.externalRef
+      ? and(eq(sales.source, row.s.source), eq(sales.context, row.s.context), eq(sales.externalRef, row.s.externalRef))
+      : eq(sales.id, id);
+    await db.update(sales).set({ ...set, updatedAt: new Date() }).where(pair);
+    const [after] = await db.select().from(sales).where(eq(sales.id, id));
+    const pick = (s: typeof row.s) => ({ client: s.client, discount: s.discount, downPayment: s.downPayment, cancelledOn: s.cancelledOn, firstPaymentOn: s.firstPaymentOn });
+    await writeAudit(db, req, {
+      action: 'update',
+      entity: 'sale',
+      entityId: id,
+      summary: `changed the details of a sale of ${row.name} on ${row.s.saleDate}${body.cancelledOn ? `: cancelled on ${body.cancelledOn}` : ''}`,
+      before: pick(row.s),
+      after: pick(after),
+    });
+    return { data: after };
+  });
+
+  app.get('/clients', async (req) => {
+    if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage')) throw new ForbiddenError('Missing permission: sales.view');
+    const rows = await db.selectDistinct({ client: sales.client }).from(sales).where(sql`${sales.client} is not null and ${sales.client} <> ''`).orderBy(asc(sales.client)).limit(500);
+    return { data: rows.map((r) => r.client!) };
+  });
+
+  app.get('/rewards', async (req) => {
+    if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage')) throw new ForbiddenError('Missing permission: sales.view');
+    return getSetting(db, 'saleRewards');
+  });
+
+  app.put('/rewards', manage, async (req) => {
+    const body = rewardSchema.parse(req.body) as RewardSettings;
+    const named = [...new Set(body.rules.flatMap((r) => r.sipIds))];
+    if (named.length) {
+      const found = new Set((await db.select({ sipId: employees.sipId }).from(employees).where(inArray(employees.sipId, named))).map((e) => e.sipId));
+      const missing = named.find((s) => !found.has(s));
+      if (missing) throw new ValidationError(`No employee with SIP ID ${missing}`);
+    }
+    for (const r of body.rules) {
+      for (const t of [r.grossTiers, r.dpPctTiers, r.dpTargetTiers]) t.sort((a, b) => a.from - b.from);
+      r.discountTiers.sort((a, b) => a.upTo - b.upTo);
+    }
+    const before = await getSetting(db, 'saleRewards');
+    await setSetting(db, 'saleRewards', body, req.auth.userId);
+    await writeAudit(db, req, {
+      action: 'update',
+      entity: 'incentive_plan',
+      entityId: 'rewards',
+      summary: `updated the client reward rules (${body.rules.length} rule${body.rules.length === 1 ? '' : 's'}: ${body.rules.map((r) => r.name).join(', ') || 'none'})`,
+      before,
+      after: body,
+    });
+    return body;
+  });
 
   app.get('/plan', async (req) => {
     if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage') && !can(req.auth, 'team.view') && !req.auth.sipId) {

@@ -65,6 +65,8 @@ export interface EngineInput {
   manualLines: EngineManualLine[];
   /** computed additions, e.g. the sales incentive; paid in B before manual lines */
   autoAdditions?: Array<{ component: string; amount: number }>;
+  /** computed deductions, e.g. the incentive of cancelled sales; taken in C before the loan */
+  autoDeductions?: Array<{ component: string; amount: number }>;
   /** the month's attendance, when the company cuts pay for it (settings.attendance.enabled) */
   attendance?: EngineAttendance | null;
   /**
@@ -493,6 +495,7 @@ export function computePayslip(input: EngineInput): EngineResult {
     if (wht > 0) auto.push({ component: 'Withholding tax', amount: wht });
   }
   auto.push(...attendanceLines);
+  auto.push(...(input.autoDeductions ?? []).filter((l) => l.amount !== 0));
   const manualC = input.manualLines.filter((l) => l.section === 'C');
   const cSoFar = auto.reduce((n, l) => n + l.amount, 0) + manualC.reduce((n, l) => n + l.amount, 0);
   if (input.loan && input.loan.balance > 0 && input.loan.installment > 0) {

@@ -4,6 +4,7 @@ import { Plus, X } from 'lucide-react';
 import { salesApi, type IncentivePlan, type Plan, type SaleRole } from '../../api/sales';
 import { Card, CardHead, ErrorState, FormError, ICON, Loading, PageHeader, Segmented, toast } from '../../components/ui';
 import { money } from '../../lib/format';
+import { RewardRules } from './RewardRules';
 
 /** Same rules as server/src/services/incentives.ts */
 function incentive(sales: number, plan: Plan): number {
@@ -78,6 +79,7 @@ export function IncentiveSlabs() {
       </Card>
       {dupes && <FormError message="Two slabs start at the same number of sales" />}
       <FormError message={save.error?.message} />
+      <RewardRules />
     </div>
   );
 }

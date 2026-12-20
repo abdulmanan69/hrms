@@ -200,6 +200,22 @@ function PayslipDocument({ p }: { p: Payslip }) {
           <Item label="Transfers sold" value={String(p.sales?.fronter ?? 0)} mono />
           <Item label="Fronter incentive" value={money(p.sales?.fronterIncentive ?? 0)} mono />
         </div>
+        {p.rewards && p.rewards.length > 0 && (
+          <ul className="mt-3 space-y-1 text-ink-2">
+            {p.rewards.map((r, i) => (
+              <li key={i} className="flex justify-between gap-4">
+                <span>
+                  {REWARD_LABEL[r.kind]}
+                  {r.rule ? `, ${r.rule}` : ''} ({r.role}): {r.basis}
+                </span>
+                <span className="num whitespace-nowrap">
+                  {r.kind === 'cancelled' ? '−' : ''}
+                  {money(r.amount)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="border-t border-line py-4 text-sm">
@@ -237,6 +253,15 @@ function PayslipDocument({ p }: { p: Payslip }) {
     </article>
   );
 }
+
+const REWARD_LABEL = {
+  percent: 'Client reward',
+  gross: 'Gross sales reward',
+  discount: 'Discount reward',
+  dpPercent: 'Down payment reward',
+  dpTarget: 'Down payment target reward',
+  cancelled: 'Cancelled sales',
+} as const;
 
 function Item({ label: l, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (

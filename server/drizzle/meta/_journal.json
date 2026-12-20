@@ -120,6 +120,13 @@
       "when": 1797576711140,
       "tag": "0016_attendance-left-early",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797749511140,
+      "tag": "0017_sale-reward-fields",
+      "breakpoints": true
     }
   ]
 }

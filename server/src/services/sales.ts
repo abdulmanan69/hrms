@@ -1,41 +1,88 @@
 /**
- * Database side of sales: monthly counts per person and role, and which
- * months are closed because their payroll is approved or paid.
+ * Database side of sales: monthly counts per person and role, the client-wise
+ * rewards, and which months are closed because their payroll is approved or paid.
  */
-import { and, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { payrollRuns, sales } from '../db/schema.js';
 import { monthBounds } from '../lib/dates.js';
+import { computeRewards, countedSales, type PersonRewards, type RewardSale, type RoleCounts } from './clientRewards.js';
 import { computeIncentive, ROLE_COMPONENT, SALE_ROLES, type IncentiveResult, type SaleRole } from './incentives.js';
-import type { IncentiveSettings } from './settings.js';
+import { getSetting, type IncentiveSettings } from './settings.js';
 
-/** Sales in the month per role; `days` holds the count of each day that had sales (for plans that pay per day). */
-export type RoleCounts = Record<SaleRole, number> & { days?: Record<SaleRole, number[]> };
+export type { RoleCounts } from './clientRewards.js';
 
-/** Confirmed sales per person and role in a month ('YYYY-MM'). */
-export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]): Promise<Map<string, RoleCounts>> {
-  const out = new Map<string, RoleCounts>();
+/** How many months before the payroll month cancellations and first payments are still looked at. */
+const LOOKBACK_MONTHS = 6;
+
+function monthsBack(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 - n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Confirmed sales per person from `fromMonth` to the end of `month`, as the reward rules see them. */
+async function rewardSales(tx: DbOrTx, fromMonth: string, month: string, sipIds?: string[]): Promise<Map<string, RewardSale[]>> {
+  const out = new Map<string, RewardSale[]>();
   if (sipIds && sipIds.length === 0) return out;
-  const { start, end } = monthBounds(month);
   const rows = await tx
-    .select({ sipId: sales.sipId, role: sales.role, day: sales.saleDate, n: sql<number>`count(*)::int` })
+    .select({
+      id: sales.id,
+      sipId: sales.sipId,
+      role: sales.role,
+      saleDate: sales.saleDate,
+      source: sales.source,
+      context: sales.context,
+      externalRef: sales.externalRef,
+      amount: sales.amount,
+      client: sales.client,
+      discount: sales.discount,
+      downPayment: sales.downPayment,
+      cancelledOn: sales.cancelledOn,
+      firstPaymentOn: sales.firstPaymentOn,
+    })
     .from(sales)
-    .where(
-      and(
-        eq(sales.status, 'confirmed'),
-        gte(sales.saleDate, start),
-        lte(sales.saleDate, end),
-        sipIds ? inArray(sales.sipId, sipIds) : undefined,
-      ),
-    )
-    .groupBy(sales.sipId, sales.role, sales.saleDate);
+    .where(and(eq(sales.status, 'confirmed'), gte(sales.saleDate, monthBounds(fromMonth).start), lte(sales.saleDate, monthBounds(month).end)));
+  // a fronter credit carries no value of its own: it takes the value of the sale it led to
+  const ref = (r: { source: string; context: string; externalRef: string | null }) => (r.externalRef ? `${r.source}\u0000${r.context}\u0000${r.externalRef}` : null);
+  const valueOf = new Map<string, number>();
+  for (const r of rows) if (r.role === 'closer' && r.amount != null && ref(r)) valueOf.set(ref(r)!, r.amount);
+  const wanted = sipIds ? new Set(sipIds) : null;
   for (const r of rows) {
-    const c = out.get(r.sipId) ?? { closer: 0, fronter: 0, days: { closer: [], fronter: [] } };
-    if (r.role === 'closer' || r.role === 'fronter') {
-      c[r.role] += r.n;
-      c.days![r.role].push(r.n);
-    }
-    out.set(r.sipId, c);
+    if (r.role !== 'closer' && r.role !== 'fronter') continue;
+    if (wanted && !wanted.has(r.sipId)) continue;
+    const list = out.get(r.sipId) ?? [];
+    list.push({
+      id: r.id,
+      sipId: r.sipId,
+      role: r.role,
+      saleDate: r.saleDate,
+      client: r.client,
+      value: r.amount ?? (ref(r) ? valueOf.get(ref(r)!) ?? null : null),
+      discount: r.discount,
+      downPayment: r.downPayment,
+      cancelledOn: r.cancelledOn,
+      firstPaymentOn: r.firstPaymentOn,
+    });
+    out.set(r.sipId, list);
+  }
+  return out;
+}
+
+/** Sales per person and role in a month ('YYYY-MM') that count for the incentive. */
+export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]): Promise<Map<string, RoleCounts>> {
+  const { rules } = await getSetting(tx, 'saleRewards');
+  const out = new Map<string, RoleCounts>();
+  for (const [sipId, list] of await rewardSales(tx, month, month, sipIds)) out.set(sipId, countedSales(month, list, rules));
+  return out;
+}
+
+/** Each person's counted sales, client rewards and cancelled-sale deduction for the payroll of a month. */
+export async function rewardsFor(tx: DbOrTx, month: string, plan: IncentiveSettings, sipIds?: string[]): Promise<Map<string, PersonRewards>> {
+  const settings = await getSetting(tx, 'saleRewards');
+  const out = new Map<string, PersonRewards>();
+  for (const [sipId, list] of await rewardSales(tx, monthsBack(month, LOOKBACK_MONTHS), month, sipIds)) {
+    out.set(sipId, computeRewards(month, list, plan, settings));
   }
   return out;
 }
@@ -52,11 +99,14 @@ export function incentiveOf(counts: RoleCounts | undefined, plan: IncentiveSetti
   return { closer, fronter, total: closer.amount + fronter.amount };
 }
 
-/** The payslip lines (section B) for a person's incentive; empty when payroll should not include it. */
-export function incentiveAdditions(counts: RoleCounts | undefined, plan: IncentiveSettings) {
+/** The payslip lines (section B) for a person's incentive and rewards; empty when payroll should not include them. */
+export function incentiveAdditions(counts: RoleCounts | undefined, plan: IncentiveSettings, rewards?: PersonRewards) {
   if (!plan.includeInPayroll) return [];
   const p = incentiveOf(counts, plan);
-  return SALE_ROLES.filter((r) => p[r].amount > 0).map((r) => ({ component: ROLE_COMPONENT[r], amount: p[r].amount }));
+  return [
+    ...SALE_ROLES.filter((r) => p[r].amount > 0).map((r: SaleRole) => ({ component: ROLE_COMPONENT[r], amount: p[r].amount })),
+    ...(rewards?.additions ?? []),
+  ];
 }
 
 /** Months ('YYYY-MM') whose payroll is approved or paid: their sales no longer change. */

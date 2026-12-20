@@ -1050,8 +1050,17 @@ export const sales = pgTable(
     externalUser: text('external_user'),
     /** customer, policy or lead number, as the team knows the sale */
     reference: text('reference'),
-    /** sale value in PKR, when known; not used for incentives */
+    /** sale value, when known; the down payment reward compares the down payment with it */
     amount: integer('amount'),
+    /** the client the sale was made for; reward rules are set per client */
+    client: text('client'),
+    /** discount given on the sale, in the unit the reward rules use */
+    discount: doublePrecision('discount'),
+    downPayment: doublePrecision('down_payment'),
+    /** the customer cancelled on this day; the sale stays confirmed (a void sale was never one) */
+    cancelledOn: date('cancelled_on', { mode: 'string' }),
+    /** the first monthly payment was received on this day */
+    firstPaymentOn: date('first_payment_on', { mode: 'string' }),
     note: text('note'),
     /** 'confirmed' | 'void' */
     status: text('status').notNull().default('confirmed'),

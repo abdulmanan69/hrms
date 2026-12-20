@@ -451,6 +451,11 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
    * person with several dialer users): the first that belongs to an employee
    * counts. `accounts` says which system those ids belong to when it is not
    * the sender, e.g. a CRM sending VICIdial users: { system: 'vicidial' }.
+   *
+   * `client`, `discount`, `downPayment`, `cancelledOn` and `firstPaymentOn`
+   * feed the client reward rules. A key left out keeps what is stored; null
+   * clears it. They are also saved on a sale whose month is closed, because a
+   * cancellation or a first payment comes after the month's payroll.
    */
   app.post('/:system/sales', { preHandler: requirePermission('sales.write') }, async (req) => {
     const { system } = systemParam.parse(req.params);
@@ -472,6 +477,11 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
                 fronterSipId: z.string().trim().min(1).optional(),
                 reference: z.string().trim().max(120).optional().nullable(),
                 amount: z.number().int().min(0).max(1_000_000_000).optional().nullable(),
+                client: z.string().trim().max(120).nullable().optional(),
+                discount: z.number().min(0).max(1_000_000_000).nullable().optional(),
+                downPayment: z.number().min(0).max(1_000_000_000).nullable().optional(),
+                cancelledOn: isoDate.nullable().optional(),
+                firstPaymentOn: isoDate.nullable().optional(),
               })
               .refine((i) => i.closer || i.closerSipId || i.fronter || i.fronterSipId, 'Each sale needs a closer or a fronter'),
           )
@@ -500,6 +510,19 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
 
     type Want = { key: string; externalRef: string; role: 'closer' | 'fronter'; sipId: string; saleDate: string; externalUser: string | null; reference: string | null; amount: number | null };
     const wanted = new Map<string, Want>();
+    // the reward details each sale sent, by externalRef; only the keys that were sent
+    type Details = { client?: string | null; discount?: number | null; downPayment?: number | null; cancelledOn?: string | null; firstPaymentOn?: string | null };
+    const DETAIL_KEYS = ['client', 'discount', 'downPayment', 'cancelledOn', 'firstPaymentOn'] as const;
+    const detailsOf = new Map<string, Details>();
+    for (const i of body.items) {
+      const d: Details = {};
+      for (const k of DETAIL_KEYS) if (i[k] !== undefined) (d as Record<string, unknown>)[k] = i[k] === '' ? null : i[k];
+      if (Object.keys(d).length) detailsOf.set(i.externalRef, d);
+    }
+    const detailChange = (cur: typeof sales.$inferSelect): Details => {
+      const d = detailsOf.get(cur.externalRef ?? '') ?? {};
+      return Object.fromEntries(Object.entries(d).filter(([k, v]) => (cur as Record<string, unknown>)[k] !== v));
+    };
     const unknown = new Set<string>();
     let locked = 0;
     for (const i of body.items) {
@@ -556,8 +579,12 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
         inserts.push(want);
         continue;
       }
+      const details = detailChange(cur);
       if (isClosed(cur.saleDate)) {
-        locked++;
+        if (Object.keys(details).length) {
+          await db.update(sales).set({ ...details, updatedAt: new Date() }).where(eq(sales.id, cur.id));
+          updated++;
+        } else locked++;
         continue;
       }
       const revive = cur.status === 'void' && cur.voidedBy === null;
@@ -566,7 +593,8 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
         cur.saleDate === want.saleDate &&
         cur.externalUser === want.externalUser &&
         cur.reference === want.reference &&
-        cur.amount === want.amount;
+        cur.amount === want.amount &&
+        Object.keys(details).length === 0;
       if (same && !revive) {
         unchanged++;
         continue;
@@ -579,10 +607,19 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
           externalUser: want.externalUser,
           reference: want.reference,
           amount: want.amount,
+          ...details,
           ...(revive ? { status: 'confirmed', voidReason: null } : {}),
           updatedAt: new Date(),
         })
         .where(eq(sales.id, cur.id));
+      updated++;
+    }
+    // a sale of a closed month keeps its person and date, but still takes a cancellation or a first payment
+    for (const cur of existing) {
+      if (!isClosed(cur.saleDate) || wanted.has(`${cur.externalRef}\u0000${cur.role}`)) continue;
+      const details = detailChange(cur);
+      if (Object.keys(details).length === 0) continue;
+      await db.update(sales).set({ ...details, updatedAt: new Date() }).where(eq(sales.id, cur.id));
       updated++;
     }
     for (let i = 0; i < inserts.length; i += 500) {
@@ -597,6 +634,7 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
           externalUser: x.externalUser,
           reference: x.reference,
           amount: x.amount,
+          ...(detailsOf.get(x.externalRef) ?? {}),
         })),
       );
     }

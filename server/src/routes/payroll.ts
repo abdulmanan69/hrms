@@ -130,6 +130,7 @@ async function payslipDetail(req: FastifyRequest, id: number) {
     warnings: snap.warnings ?? [],
     loan: snap.loan ?? null,
     sales: snap.sales ?? null,
+    rewards: snap.rewards ?? [],
     currentSalaryDays: row.p.currentSalaryDays,
     newSalaryDays: row.p.newSalaryDays,
     notJoinedDays: row.p.notJoinedDays,

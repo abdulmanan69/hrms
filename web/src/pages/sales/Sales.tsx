@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar as RBar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import { currentMonth, ROLE_LABEL, salesApi, type Sale, type SalesSummary } from '../../api/sales';
+import { SaleDetailsModal } from './SaleDetails';
 import { Bar, Card, CardHead, EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHeader, Pagination, SearchInput, Segmented, SipId, Stat, Tabs, toast, useDebounced } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { date, money, month as monthText, todayISO } from '../../lib/format';
@@ -225,6 +226,7 @@ function SalesList({ month, manage }: { month: string; manage: boolean }) {
   const [page, setPage] = useState(1);
   const debounced = useDebounced(search);
   const [voiding, setVoiding] = useState<Sale | null>(null);
+  const [editing, setEditing] = useState<Sale | null>(null);
   const qc = useQueryClient();
   const list = useQuery({
     queryKey: ['sales', 'list', month, status, role, debounced, page],
@@ -264,6 +266,7 @@ function SalesList({ month, manage }: { month: string; manage: boolean }) {
                   <th className="th">Person</th>
                   <th className="th">Credit</th>
                   <th className="th">Reference</th>
+                  <th className="th">Client</th>
                   <th className="th">Source</th>
                   <th className="th text-right">Value, PKR</th>
                   <th className="th" />
@@ -284,11 +287,21 @@ function SalesList({ month, manage }: { month: string; manage: boolean }) {
                       <span className="text-ink-2">{r.reference ?? ''}</span>
                       {r.status === 'void' && <p className="text-xs text-ink-3">Voided: {r.voidReason}</p>}
                     </td>
+                    <td className="td">
+                      <span className="text-ink-2">{r.client ?? ''}</span>
+                      {r.cancelledOn && <p className="text-xs text-bad">Cancelled {date(r.cancelledOn, true)}</p>}
+                      {r.firstPaymentOn && <p className="text-xs text-ink-3">First payment {date(r.firstPaymentOn, true)}</p>}
+                    </td>
                     <td className="td text-xs text-ink-3">
                       {r.source === 'manual' ? 'Recorded by hand' : `${r.source === 'vicidial' ? 'VICIdial' : r.source}${r.externalUser ? `, ${r.externalUser}` : ''}`}
                     </td>
                     <td className="td num text-right text-ink-2">{r.amount != null ? money(r.amount) : ''}</td>
-                    <td className="td text-right">
+                    <td className="td whitespace-nowrap text-right">
+                      {manage && r.status === 'confirmed' && (
+                        <button className="btn-ghost btn-sm" onClick={() => setEditing(r)}>
+                          Details
+                        </button>
+                      )}
                       {manage &&
                         (r.status === 'confirmed' ? (
                           <button className="btn-ghost btn-sm" onClick={() => setVoiding(r)}>
@@ -309,6 +322,7 @@ function SalesList({ month, manage }: { month: string; manage: boolean }) {
         </div>
       )}
       {voiding && <VoidModal sale={voiding} onClose={() => setVoiding(null)} />}
+      {editing && <SaleDetailsModal sale={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }

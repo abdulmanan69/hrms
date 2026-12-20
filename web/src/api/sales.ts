@@ -17,6 +17,43 @@ export interface IncentivePlan {
   includeInPayroll: boolean;
 }
 
+export interface RewardTier {
+  from: number;
+  amount: number;
+}
+export interface DiscountTier {
+  upTo: number;
+  amount: number;
+}
+/** Same shape as RewardRule in server/src/services/settings.ts */
+export interface RewardRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  client: string;
+  role: SaleRole | 'all';
+  sipIds: string[];
+  daysLimit: number | null;
+  rewardPct: number;
+  grossTiers: RewardTier[];
+  discountTiers: DiscountTier[];
+  discountOn: 'current' | 'last';
+  dpPctTiers: RewardTier[];
+  dpTargetTiers: RewardTier[];
+  deductCancelled: boolean;
+}
+export interface RewardSettings {
+  rules: RewardRule[];
+}
+
+export interface SaleDetails {
+  client: string | null;
+  discount: number | null;
+  downPayment: number | null;
+  cancelledOn: string | null;
+  firstPaymentOn: string | null;
+}
+
 export interface SalesPerson {
   sipId: string;
   name: string;
@@ -54,6 +91,11 @@ export interface Sale {
   externalUser: string | null;
   reference: string | null;
   amount: number | null;
+  client: string | null;
+  discount: number | null;
+  downPayment: number | null;
+  cancelledOn: string | null;
+  firstPaymentOn: string | null;
   note: string | null;
   status: 'confirmed' | 'void';
   voidReason: string | null;
@@ -81,10 +123,14 @@ export const salesApi = {
   summary: (month: string) => api<SalesSummary>('/sales/summary', { query: { month } }),
   list: (q: { month?: string; sipId?: string; role?: string; status?: string; search?: string; page?: number }) =>
     api<Paged<Sale>>('/sales', { query: { ...q, pageSize: 50 } }),
-  create: (body: { sipId: string; fronterSipId?: string | null; saleDate: string; reference?: string | null; amount?: number | null; note?: string | null }) =>
+  create: (body: { sipId: string; fronterSipId?: string | null; saleDate: string; reference?: string | null; amount?: number | null; note?: string | null; client?: string | null; discount?: number | null; downPayment?: number | null }) =>
     api<{ data: Sale[] }>('/sales', { method: 'POST', body }),
   void: (id: number, reason: string) => api(`/sales/${id}/void`, { method: 'POST', body: { reason } }),
   restore: (id: number) => api(`/sales/${id}/restore`, { method: 'POST', body: {} }),
+  details: (id: number, body: Partial<SaleDetails>) => api(`/sales/${id}/details`, { method: 'PUT', body }),
+  clients: () => api<{ data: string[] }>('/sales/clients'),
+  rewards: () => api<RewardSettings>('/sales/rewards'),
+  saveRewards: (body: RewardSettings) => api<RewardSettings>('/sales/rewards', { method: 'PUT', body }),
   plan: () => api<IncentivePlan>('/sales/plan'),
   savePlan: (plan: IncentivePlan) => api<IncentivePlan>('/sales/plan', { method: 'PUT', body: plan }),
   person: (sipId: string, month: string) => api<PersonMonth>(`/sales/people/${encodeURIComponent(sipId)}`, { query: { month } }),
