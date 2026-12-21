@@ -72,6 +72,27 @@ describe('an identity card', () => {
   });
 });
 
+describe('an Urdu identity card', () => {
+  // the back of an Urdu card as the reader gives it: the number comes back to front
+  const BACK = 'شناختی نمبر 1.-1234567-35202 خاندان نمبر: 94Z7Y4\n      مکان نمبر 23 سٹریٹ 10,لاہور\n\n    تاریخ اجراء 19/05/2022 تاریخ تنسیخ 19/05/2032';
+  it('gives the number from a line read right to left', () => {
+    expect(cnicIn('1.-1234567-35202')).toBe('35202-1234567-1');
+    expect(cnicIn('1-1234567-35202')).toBe('35202-1234567-1');
+    expect(fieldsFrom(BACK, 'cnic', TODAY)).toEqual({ cnic: '35202-1234567-1' });
+    expect(fieldsFrom(BACK, 'other', TODAY)).toEqual({ cnic: '35202-1234567-1' });
+  });
+  it('reads Urdu digits', () => {
+    expect(cnicIn('۳۵۲۰۲-۱۲۳۴۵۶۷-۱')).toBe('35202-1234567-1');
+    expect(fieldsFrom('شناختی نمبر ۳۵۲۰۲-۱۲۳۴۵۶۷-۱\nتاریخ پیدائش ۱۴.۰۳.۱۹۹۶', 'cnic', TODAY)).toEqual({ cnic: '35202-1234567-1', dateOfBirth: '1996-03-14' });
+  });
+});
+
+describe('a file under the wrong heading', () => {
+  it('reads a resume filed as a CNIC as a resume', () => {
+    expect(fieldsFrom(RESUME, 'cnic', TODAY).email).toBe('sample.person@example.com');
+  });
+});
+
 describe('a resume', () => {
   it('gives the name and how to reach the person', () => {
     expect(fieldsFrom(RESUME, 'resume', TODAY)).toEqual({

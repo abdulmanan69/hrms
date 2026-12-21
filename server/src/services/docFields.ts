@@ -47,10 +47,22 @@ function birthLike(iso: string, today: string): boolean {
   return year >= 1940 && iso <= `${+today.slice(0, 4) - 14}${today.slice(4)}`;
 }
 
-/** '35202-1234567-1' from 13 digits written with or without dashes or spaces. */
+/** Urdu and Arabic digits as 0-9, so a number reads the same in either script. */
+export function asciiDigits(text: string): string {
+  return text.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) & 0xf));
+}
+
+/**
+ * '35202-1234567-1' from 13 digits written with or without dashes or spaces.
+ * On an Urdu card the line runs right to left and a reader gives the three
+ * groups back to front ('1-1234567-35202'): that is the same number.
+ */
 export function cnicIn(text: string): string | undefined {
-  const m = /(?<!\d)(\d{5})\s?[-–]?\s?(\d{7})\s?[-–]?\s?(\d)(?!\d)/.exec(text);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : undefined;
+  const t = asciiDigits(text);
+  const m = /(?<!\d)(\d{5})\s?[-–]?\s?(\d{7})\s?[-–]?\s?(\d)(?!\d)/.exec(t);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  const r = /(?<![\d-])(\d)\s?[.,]?\s?[-–]\s?(\d{7})\s?[-–]\s?(\d{5})(?!\d)/.exec(t);
+  return r ? `${r[3]}-${r[2]}-${r[1]}` : undefined;
 }
 
 /** A Pakistani mobile number as '03001234567'. */
@@ -130,12 +142,16 @@ function fromResume(text: string, today: string): DocFields {
   return out;
 }
 
-const looksLikeCnic = (text: string) => /identity\s+(card|number)|national\s+identity|date\s+of\s+expiry/i.test(text);
+/** An English card by its words; an Urdu one by Urdu writing around a CNIC number. */
+const looksLikeCnic = (text: string) =>
+  /identity\s+(card|number)|national\s+identity|date\s+of\s+expiry/i.test(text) || (/[\u0600-\u06FF]/.test(text) && !!cnicIn(text) && !emailIn(text));
 
 /** The fields one document's text gives. `today` is 'YYYY-MM-DD'. */
 export function fieldsFrom(text: string, kind: DocKind, today: string): DocFields {
-  if (kind === 'cnic' || (kind === 'other' && looksLikeCnic(text))) return fromCnic(text, today);
-  return fromResume(text, today);
+  const t = asciiDigits(text);
+  // a file put under "CNIC" is not always one: a resume filed there is read as a resume
+  if (looksLikeCnic(t) || (kind === 'cnic' && !emailIn(t))) return fromCnic(t, today);
+  return fromResume(t, today);
 }
 
 /**
