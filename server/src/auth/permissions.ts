@@ -19,6 +19,8 @@ export const PERMISSIONS = [
   /** CNIC, bank account, date of birth */
   'employees.sensitive',
   'documents.manage',
+  /** the full record and documents another company holds on a person being looked at here */
+  'employees.elsewhere',
   'payroll.view',
   'payroll.manage',
   'payroll.approve',

@@ -22,6 +22,8 @@ export interface PersonKeys {
 export type MatchedOn = 'CNIC' | 'phone';
 
 export interface ElsewhereRecord {
+  /** the other company's id, to ask for the full report (services/elsewhereReport.ts) */
+  companyId: number;
   company: string;
   name: string;
   sipId: string;
@@ -124,6 +126,7 @@ export async function recordsElsewhere(keys: PersonKeys, exceptCompanyId: number
   }
 
   return rows.map((r) => ({
+    companyId: r.companyId,
     company: r.company,
     name: fullName(r),
     sipId: r.sipId,

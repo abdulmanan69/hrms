@@ -150,7 +150,7 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
         </div>
       </div>
 
-      <ElsewhereAlert records={emp.elsewhere} className="mb-6" />
+      <ElsewhereAlert records={emp.elsewhere} subject={{ employeeSipId: emp.sipId }} className="mb-6" />
 
       {emp.status === 'pending' && (
         <div className="card mb-6 flex flex-wrap items-start gap-4 border-warn/30 bg-warn-soft/40 px-5 py-4">

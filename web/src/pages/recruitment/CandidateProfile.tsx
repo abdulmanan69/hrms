@@ -148,7 +148,7 @@ export function CandidateProfile() {
       />
 
       <HereAlert records={d.inCompany} />
-      <ElsewhereAlert records={d.elsewhere} className="mb-4" />
+      <ElsewhereAlert records={d.elsewhere} subject={{ candidateId: c.id }} className="mb-4" />
 
       {/* min-w-0: columns may shrink below their content, so wide tables scroll inside their card on phones */}
       <div className="grid gap-4 xl:grid-cols-3 [&>*]:min-w-0">
@@ -194,6 +194,7 @@ export function CandidateProfile() {
         candidateCnic={c.cnic}
         candidatePhone={c.phone}
         elsewhere={d.elsewhere}
+        candidateId={c.id}
       />
       <OfferModal open={dialog?.kind === 'offer'} onClose={close} application={dialog?.kind === 'offer' ? dialog.app : null} candidateName={c.name} />
       <Modal

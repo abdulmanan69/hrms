@@ -2,15 +2,28 @@
  * "On record at another company": the alert HR sees when a candidate or an
  * employee here is, or was, an employee of a sister company. The server
  * matches on CNIC or phone number and gives the company, the status and the
- * dates (server: services/elsewhere.ts).
+ * dates (server: services/elsewhere.ts). With the permission for it, HR can
+ * open the full record the other company holds (ElsewhereReport.tsx).
  */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { api } from '../lib/api';
 import { date, label } from '../lib/format';
 import { ICON, useDebounced } from './ui';
+import { useAuth } from '../lib/auth';
+import { ElsewhereReportModal } from './ElsewhereReport';
+
+/** Who is being looked at here: the server takes the CNIC and phones from the candidate or employee, or from what was typed. */
+export interface ElsewhereSubject {
+  candidateId?: number;
+  employeeSipId?: string;
+  cnic?: string | null;
+  phones?: string[];
+}
 
 export interface ElsewhereRecord {
+  companyId: number;
   company: string;
   name: string;
   sipId: string;
@@ -30,8 +43,11 @@ const STATUS_TEXT: Record<ElsewhereRecord['status'], string> = {
   inactive: 'Left',
 };
 
-export function ElsewhereAlert({ records, className = '' }: { records: ElsewhereRecord[] | undefined; className?: string }) {
+export function ElsewhereAlert({ records, subject, className = '' }: { records: ElsewhereRecord[] | undefined; subject?: ElsewhereSubject; className?: string }) {
+  const { can } = useAuth();
+  const [open, setOpen] = useState<ElsewhereRecord | null>(null);
   if (!records || records.length === 0) return null;
+  const mayOpen = !!subject && can('employees.elsewhere');
   const working = records.some((r) => r.status !== 'inactive');
   return (
     <div role="alert" className={`flex items-start gap-3 rounded-xl border px-4 py-3 ${working ? 'border-bad/30 bg-bad-soft/50' : 'border-warn/30 bg-warn-soft/40'} ${className}`}>
@@ -49,10 +65,16 @@ export function ElsewhereAlert({ records, className = '' }: { records: Elsewhere
                 {r.status === 'inactive' && ` · Left ${r.leftOn ? date(r.leftOn) : 'on an unknown date'}`}
                 {r.leftReason ? `: ${r.leftReason}` : ''} · Same {r.matchedOn.join(' and ')}
               </span>
+              {mayOpen && (
+                <button type="button" className="btn-secondary btn-sm mt-1.5" onClick={() => setOpen(r)}>
+                  Open full record
+                </button>
+              )}
             </li>
           ))}
         </ul>
       </div>
+      {open && subject && <ElsewhereReportModal record={open} subject={subject} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -74,5 +96,6 @@ export function ElsewhereCheck({ cnic, phones, className }: { cnic?: string | nu
     staleTime: 60_000,
   });
   if (key === '|') return null;
-  return <ElsewhereAlert records={q.data?.data} className={className} />;
+  const [kc, kp] = key.split('|');
+  return <ElsewhereAlert records={q.data?.data} subject={{ cnic: kc || null, phones: kp ? kp.split(',') : [] }} className={className} />;
 }

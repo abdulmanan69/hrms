@@ -49,6 +49,7 @@ const PERMISSION_TEXT: Record<string, string> = {
   'employees.manage': 'Add and edit employees, departments, activation',
   'employees.sensitive': 'See CNIC, bank account and date of birth',
   'documents.manage': 'Upload and remove employee documents',
+  'employees.elsewhere': 'Open the full record and documents another company holds on a candidate or employee',
   'payroll.view': 'See payroll runs, payslips and salary structures',
   'payroll.manage': 'Create runs, edit salaries, loans and additions',
   'payroll.approve': 'Approve runs and mark them paid',

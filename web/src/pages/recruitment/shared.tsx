@@ -763,6 +763,7 @@ export function HireModal({
   candidateCnic,
   candidatePhone,
   elsewhere,
+  candidateId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -772,6 +773,8 @@ export function HireModal({
   candidatePhone?: string | null;
   /** the candidate's records at other companies, shown again before hiring */
   elsewhere?: ElsewhereRecord[];
+  /** lets the full record at another company be opened from here */
+  candidateId?: number;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -871,7 +874,7 @@ export function HireModal({
         <p className="text-sm text-ink-2">
           Creates the employee record with a new SIP ID. Name, contact and address carry over from the candidate.
         </p>
-        <ElsewhereAlert records={elsewhere} />
+        <ElsewhereAlert records={elsewhere} subject={candidateId ? { candidateId } : undefined} />
         <ElsewhereCheck cnic={f.cnic} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Joining date" required>

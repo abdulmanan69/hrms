@@ -30,6 +30,7 @@ export type Permission =
   | 'team.view'
   | 'employees.manage'
   | 'employees.sensitive'
+  | 'employees.elsewhere'
   | 'documents.manage'
   | 'payroll.view'
   | 'payroll.manage'

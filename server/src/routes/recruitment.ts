@@ -47,7 +47,8 @@ import { offerSalaryRows, rowValues } from '../services/offerSalary.js';
 import { getSetting } from '../services/settings.js';
 import { checkReferences, type EmployeeInput } from '../services/employeeRecords.js';
 import { fullName, userIdsWithPermission } from '../services/people.js';
-import { elsewhereLine, recordsElsewhere, recordsHere } from '../services/elsewhere.js';
+import { elsewhereLine, recordsElsewhere, recordsHere, type PersonKeys } from '../services/elsewhere.js';
+import { elsewhereReport, noteReportOpened, reportDocument } from '../services/elsewhereReport.js';
 import { copyUpload } from '../lib/uploads.js';
 import { candidateDocumentRows, latestCv } from './apply.js';
 import { makeOffer, offerFields, withOfferPath } from './offer.js';
@@ -264,6 +265,65 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(req.body);
     return { data: await recordsElsewhere({ cnic: body.cnic, phones: body.phones }, req.auth.companyId) };
+  });
+
+  /**
+   * The full record another company holds on a person being looked at here:
+   * a candidate, an employee, or the CNIC and phones typed in a form. The
+   * person's CNIC or phone must match the other company's record. Written to
+   * the audit trail of both companies.
+   */
+  app.post('/elsewhere/report', { preHandler: requirePermission('employees.elsewhere') }, async (req) => {
+    const body = z
+      .object({
+        companyId: z.number().int().positive(),
+        sipId: z.string().trim().min(1).max(40),
+        candidateId: z.number().int().positive().optional(),
+        employeeSipId: z.string().trim().min(1).max(40).optional(),
+        cnic: z.string().trim().max(30).nullish(),
+        phones: z.array(z.string().trim().max(40).nullable()).max(4).optional(),
+      })
+      .parse(req.body);
+    let keys: PersonKeys = { cnic: body.cnic, phones: body.phones };
+    let subject = 'a person being added';
+    if (body.candidateId) {
+      const [c] = await db.select().from(candidates).where(eq(candidates.id, body.candidateId));
+      if (!c) throw new NotFoundError('Candidate not found');
+      keys = { cnic: c.cnic, phones: [c.phone, c.altPhone] };
+      subject = `candidate ${fullName(c)}`;
+    } else if (body.employeeSipId) {
+      const [e] = await db.select().from(employees).where(eq(employees.sipId, body.employeeSipId));
+      if (!e) throw new NotFoundError('Employee not found');
+      keys = { cnic: e.cnic, phones: [e.phone, e.altPhone] };
+      subject = `employee ${fullName(e)}`;
+    }
+    const report = await elsewhereReport(keys, req.auth.companyId, req.auth.userId, body.companyId, body.sipId);
+    if (!report) throw new NotFoundError('No record of this person at that company');
+    await writeAudit(db, req, {
+      action: 'view',
+      entity: 'elsewhere_report',
+      entityId: `${body.companyId}:${body.sipId}`,
+      summary: `opened the full record ${report.company} holds on ${report.person.name} (${subject})`,
+      after: { company: report.company, sipId: body.sipId, matchedOn: report.matchedOn },
+    });
+    await noteReportOpened(body.companyId, body.sipId, report.person.name, { name: req.auth.name, company: req.auth.companyName }, req.ip ?? null);
+    return report;
+  });
+
+  /** A document of such a report, by the token the report gave to this user. */
+  app.get('/elsewhere/document/:token', { preHandler: requirePermission('employees.elsewhere') }, async (req, reply) => {
+    const { token } = z.object({ token: z.string().min(20).max(80) }).parse(req.params);
+    const { download } = z.object({ download: z.enum(['1', 'true']).optional() }).parse(req.query);
+    const file = await reportDocument(token, req.auth.userId);
+    if (!file) throw new NotFoundError('This link is no longer valid. Open the report again');
+    const inline = !download && (file.mimeType === 'application/pdf' || file.mimeType.startsWith('image/'));
+    return reply
+      .header('content-type', file.mimeType)
+      .header('content-length', file.body.length)
+      .header('cache-control', 'private, no-store')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.fileName)}`)
+      .send(file.body);
   });
 
   /** Active users for owner and interviewer pickers; recruiters first. */
