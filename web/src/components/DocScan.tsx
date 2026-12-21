@@ -10,7 +10,7 @@ import { api, upload } from '../lib/api';
 import { date } from '../lib/format';
 import { FormError, ICON, Loading, Modal, toast } from './ui';
 
-export type DocField = 'firstName' | 'lastName' | 'cnic' | 'dateOfBirth' | 'gender' | 'email' | 'phone';
+export type DocField = 'firstName' | 'lastName' | 'cnic' | 'dateOfBirth' | 'gender' | 'email' | 'phone' | 'address1' | 'city' | 'postalCode';
 export type DocFields = Partial<Record<DocField, string>>;
 
 const FIELD_LABEL: Record<DocField, string> = {
@@ -21,6 +21,9 @@ const FIELD_LABEL: Record<DocField, string> = {
   gender: 'Gender',
   email: 'Email',
   phone: 'Phone',
+  address1: 'Address',
+  city: 'City',
+  postalCode: 'Postal code',
 };
 
 const show = (field: DocField, value: string | null) => (!value ? '' : field === 'dateOfBirth' ? date(value) : field === 'gender' ? value[0].toUpperCase() + value.slice(1) : value);

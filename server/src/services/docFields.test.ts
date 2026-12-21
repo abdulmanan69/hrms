@@ -102,7 +102,79 @@ describe('a resume', () => {
       dateOfBirth: '1996-03-14',
       firstName: 'Sample',
       lastName: 'Person Khan',
+      address1: 'House 12, Street 4, Johar Town, Lahore, Pakistan',
+      city: 'Lahore',
     });
+  });
+  it('reads a designed resume: name in capitals, no labels', () => {
+    const text = `                      SAMPLE  PERSON
+                      Customer Service • Sales Associate • Cashier
+                      Model Chowk, Example Saroba, Ferozepur Road, Lahore
+                      Mobile: 0300 1234567
+PROFESSIONAL SUMMARY
+Dedicated professional with 5 years of experience.
+Costa Coffee, Lahore`;
+    expect(fieldsFrom(text, 'other', TODAY)).toEqual({ firstName: 'Sample', lastName: 'Person', phone: '03001234567', address1: 'Model Chowk, Example Saroba, Ferozepur Road, Lahore', city: 'Lahore' });
+  });
+  it('reads a table resume photographed on a phone', () => {
+    const text = `    7:47     tre2 all 4G all 74%
+    CV OF sample khan.p... @
+                    Curriculum Vitae
+    SAMPLE KHAN
+                Father's Name       Example Khan
+                CNIC#               35202-1234567-1
+                Date of Birth       03-12-1995
+                Gender              Male
+                Contact No.         +92300-1234567
+                Email:              sample@example.com
+                      Address
+                      • Basti.                  Model Roya
+•Post Office                                    Shaher Example
+                                    Tehsil:     Jatoi
+                                  District:     Muzaffargarh
+                      >Matric (Science)        2010 645/1050 61.42% Pass BISE DG KHAN`;
+    expect(fieldsFrom(text, 'other', TODAY)).toEqual({
+      firstName: 'Sample',
+      lastName: 'Khan',
+      cnic: '35202-1234567-1',
+      dateOfBirth: '1995-12-03',
+      gender: 'male',
+      email: 'sample@example.com',
+      phone: '03001234567',
+      address1: 'Basti Model Roya, Post Office Shaher Example, Tehsil Jatoi, District Muzaffargarh',
+      city: 'Muzaffargarh',
+    });
+  });
+  it('reads a two-column resume: the long name, the unlabelled birth date and the home address', () => {
+    const text = `Sample Middle                 Profile
+     Khan
+                                I am a student of computer science.
+    Personal details            bringing discipline and leadership.
+    Sample Middle Khan          develop professionally.
+    sample@example.com          Education
+    I 03001234567               Bachelor of Science, computer science                           Sep 2025 - Present
+                                Example university of management, Lahore, punjab
+    92 C Block Dha Phase 6      High School Diploma, calculus
+        54000 Lahore            economics
+        November 8, 2000        Example high school, Lahore, punjab
+    Qɔ Male                     Employment`;
+    expect(fieldsFrom(text, 'resume', TODAY)).toEqual({
+      firstName: 'Sample',
+      lastName: 'Middle Khan',
+      dateOfBirth: '2000-11-08',
+      gender: 'male',
+      email: 'sample@example.com',
+      phone: '03001234567',
+      address1: '92 C Block Dha Phase 6, 54000 Lahore',
+      city: 'Lahore',
+      postalCode: '54000',
+    });
+  });
+  it('reads labels on one line, and a daughter-of line as female', () => {
+    const one = 'Sample Khan\nID: 35202-1234567-1     Date of birth: 14/04/2003    Place of birth: Hafizabad, Pakistan\nGender: Female           Phone number: (+92) 3001234567 (Mobile)\nAddress: Model Town District Hafizabad, 52180, Pakistan (Home)\nABOUT ME';
+    expect(fieldsFrom(one, 'resume', TODAY)).toMatchObject({ gender: 'female', phone: '03001234567', dateOfBirth: '2003-04-14', address1: 'Model Town District Hafizabad, 52180, Pakistan', city: 'Hafizabad', postalCode: '52180' });
+    const two = 'CURRICULUM VITAE\nSample Robin\nD/O Example Samuel\nAddress: LDA 302 FC College Colony Ferozpur Road, Lahore.\nPhone number: 03001234567';
+    expect(fieldsFrom(two, 'resume', TODAY)).toEqual({ firstName: 'Sample', lastName: 'Robin', gender: 'female', phone: '03001234567', address1: 'LDA 302 FC College Colony Ferozpur Road, Lahore', city: 'Lahore' });
   });
   it('skips a heading and takes no date that is not the birth', () => {
     const f = fieldsFrom('CURRICULUM VITAE\nSample Khan\nWorked from 01.02.2015 to 01.03.2018', 'resume', TODAY);

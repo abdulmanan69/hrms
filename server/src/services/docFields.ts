@@ -7,7 +7,7 @@
  * what is on record, and HR decides what is saved.
  */
 
-export type DocField = 'firstName' | 'lastName' | 'cnic' | 'dateOfBirth' | 'gender' | 'email' | 'phone';
+export type DocField = 'firstName' | 'lastName' | 'cnic' | 'dateOfBirth' | 'gender' | 'email' | 'phone' | 'address1' | 'city' | 'postalCode';
 export type DocFields = Partial<Record<DocField, string>>;
 
 /** What kind of document the text came from; 'other' is read both ways. */
@@ -67,7 +67,8 @@ export function cnicIn(text: string): string | undefined {
 
 /** A Pakistani mobile number as '03001234567'. */
 export function phoneIn(text: string): string | undefined {
-  const m = /(?<!\d)(?:\+\s?92|0092|92|0)[\s-]?(3\d{2})[\s-]?(\d{3})[\s-]?(\d{4})(?!\d)/.exec(text);
+  // '+92 300 1234567', '(+92) 3001234567', '0300-1234567', '0300 123 4567', '923001234567'
+  const m = /(?<!\d)(?:\(?\+?\s?92\)?|0092|0)[\s-]*(3\d{2})[\s-]*(\d{3})[\s-]*(\d{4})(?!\d)/.exec(text);
   return m ? `0${m[1]}${m[2]}${m[3]}` : undefined;
 }
 
@@ -119,26 +120,147 @@ function fromCnic(text: string, today: string): DocFields {
   return out;
 }
 
+/** Cities a Pakistani address ends in, to tell an address from other lines and to fill the city. */
+const CITIES = [
+  'Lahore', 'Karachi', 'Islamabad', 'Rawalpindi', 'Faisalabad', 'Multan', 'Peshawar', 'Quetta', 'Gujranwala', 'Sialkot', 'Hyderabad', 'Bahawalpur',
+  'Sargodha', 'Sukkur', 'Larkana', 'Sheikhupura', 'Rahim Yar Khan', 'Jhang', 'Dera Ghazi Khan', 'Gujrat', 'Sahiwal', 'Wah Cantt', 'Mardan', 'Kasur',
+  'Okara', 'Mingora', 'Nawabshah', 'Chiniot', 'Kotri', 'Hafizabad', 'Sadiqabad', 'Mirpur Khas', 'Burewala', 'Kohat', 'Khanewal', 'Dera Ismail Khan',
+  'Turbat', 'Muzaffargarh', 'Abbottabad', 'Mandi Bahauddin', 'Shikarpur', 'Jacobabad', 'Jhelum', 'Khanpur', 'Khairpur', 'Khuzdar', 'Pakpattan',
+  'Hub', 'Daska', 'Gojra', 'Dadu', 'Muridke', 'Bahawalnagar', 'Samundri', 'Tando Allahyar', 'Tando Adam', 'Jaranwala', 'Chishtian', 'Muzaffarabad',
+  'Attock', 'Vehari', 'Kot Addu', 'Ferozewala', 'Chakwal', 'Gilgit', 'Kamoke', 'Mianwali', 'Layyah', 'Lodhran', 'Narowal', 'Toba Tek Singh',
+  'Nankana Sahib', 'Bhakkar', 'Rajanpur', 'Swabi', 'Nowshera', 'Mansehra', 'Haripur', 'Taxila', 'Mirpur', 'Swat', 'Wazirabad', 'Pindi Bhattian',
+];
+const CITY_RE = new RegExp(`\\b(${CITIES.map((c) => c.replace(/ /g, '\\s+')).join('|')})\\b`, 'gi');
+const PLACE_WORD = /\b(house|h\.?\s?no|street|st\.|road|rd\.?|block|phase|colony|town|chowk|mohall?ah?|sector|basti|village|chak|near|opp(?:osite)?|society|scheme|lane|gali|bazaar|cantt|tehsil|district|p\.?\s?o\.?\s?box|post\s+office|flat|apartment|plaza|floor)\b/i;
+const NOT_A_NAME = /resume|curriculum|vitae|\bcv\b|profile|personal|details?|information|objectives?|summary|contact|address|experience|education|skills|about|reference|nationality|pakistan|@|\d/i;
+const LABEL_START = /^(e-?mail|phone|mobile|contact|cell|whats\s?app|cnic|id|nic|date\s+of\s+birth|d\.?o\.?b|gender|sex|nationality|religion|marital|domicile|father|objective|education|experience|skills|languages?|linked\s?in|profile|about|summary)\b/i;
+
+/** A page read with its columns side by side, as pieces in reading order: a line is cut where three or more spaces part two columns. */
+function pieces(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .flatMap((l) => l.split(/\s{3,}|\t/))
+    .map((s) => s.replace(/^[\s•▪◦·>❖\-–*|]+/, '').trim())
+    .filter(Boolean);
+}
+
+const titled = (s: string) => s.replace(/\s+/g, ' ').replace(/\b([A-Za-z])([A-Za-z]*)/g, (_, a: string, b: string) => a.toUpperCase() + b.toLowerCase());
+
+function cityIn(s: string): string | undefined {
+  const all = [...s.matchAll(CITY_RE)];
+  return all.length ? titled(all[all.length - 1][1]) : undefined;
+}
+
+/** The value after a label, on the label's own piece or, when that is bare, on the next one. */
+function labelled(list: string[], label: RegExp): string | undefined {
+  for (let i = 0; i < list.length; i++) {
+    const m = label.exec(list[i]);
+    if (!m || m.index > 2) continue;
+    const rest = list[i].slice(m.index + m[0].length).replace(/^[\s:#\-–.]+/, '').trim();
+    if (rest) return rest;
+    const next = list[i + 1];
+    if (next && !LABEL_START.test(next)) return next;
+  }
+  return undefined;
+}
+
+function genderIn(text: string, list: string[]): string | undefined {
+  const said = /\b(?:gender|sex)\b\s*[:\-–]?\s*(male|female|m|f)\b/i.exec(text)?.[1].toLowerCase();
+  if (said) return said[0] === 'm' ? 'male' : 'female';
+  // a piece that is the word alone, or with a stray icon read before it
+  for (const p of list) {
+    const m = /^(?:\S{1,3}\s)?(male|female)$/i.exec(p);
+    if (m) return m[1].toLowerCase();
+  }
+  if (/\b(?:d\/o|daughter\s+of|w\/o|wife\s+of)\b/i.test(text)) return 'female';
+  if (/\b(?:s\/o|son\s+of)\b/i.test(text)) return 'male';
+  return undefined;
+}
+
+function addressIn(list: string[]): { address1?: string; city?: string; postalCode?: string } {
+  let address: string | undefined;
+  const at = list.findIndex((p) => /^(?:(?:home|current|present|permanent|postal|residential|mailing)\s+)?address\b/i.test(p));
+  if (at >= 0) {
+    const own = list[at].replace(/^[A-Za-z ]*address\b[\s:#\-–.]*/i, '').trim();
+    const parts = own ? [own] : [];
+    // the lines under it that still belong to it: more of the place, or its parts by name (Tehsil, District)
+    for (let k = at + 1; k < Math.min(at + 9, list.length) && parts.join(', ').length < 140; k++) {
+      const p = list[k];
+      if (LABEL_START.test(p) || /@/.test(p) || phoneIn(p)) break;
+      const partName = /^(basti|village|mohall?ah?|post\s+office|p\.?o\.?|tehsil|district|city|street|house)\b\s*[:.]?$/i.exec(p);
+      if (partName && list[k + 1]) {
+        parts.push(`${titled(partName[1])} ${list[k + 1]}`);
+        k++;
+        continue;
+      }
+      if (parts.length === 0 || (own && /,\s*$/.test(parts[parts.length - 1])) || (!own && parts.length < 4 && (PLACE_WORD.test(p) || cityIn(p)))) parts.push(p);
+      else break;
+    }
+    if (parts.length) address = parts.join(', ').replace(/,\s*,/g, ',');
+  }
+  if (!address) {
+    // no label: a piece near the top that reads as a place
+    const top = list.slice(0, 30);
+    // a school or an employer is a place too, but not where the person lives
+    const elsewhere = /\b(university|college|school|institute|academy|campus|company|pvt|ltd|limited|airport|hospital|bpo|solutions?|technologies)\b/i;
+    const i = top.findIndex(
+      (p) => p.length <= 120 && !/@/.test(p) && !LABEL_START.test(p) && !elsewhere.test(p) && !phoneIn(p) && ((p.includes(',') && (cityIn(p) || PLACE_WORD.test(p))) || (/\d/.test(p) && PLACE_WORD.test(p))),
+    );
+    if (i >= 0) {
+      address = top[i];
+      // the city may stand on its own line below, with another column's text read in between
+      const below = address && !cityIn(address) ? top.slice(i + 1, i + 4).find((p) => p.length <= 25 && cityIn(p) && !elsewhere.test(p)) : undefined;
+      if (below) address += `, ${below}`;
+    }
+  }
+  if (!address) return {};
+  address = address.replace(/\s*\((?:home|current|permanent)\)\s*$/i, '').replace(/[\s,.;]+$/, '').replace(/\s+/g, ' ');
+  const out: { address1?: string; city?: string; postalCode?: string } = { address1: address };
+  const city = cityIn(address);
+  if (city) out.city = city;
+  const postal = /(?<![\d-])(\d{5})(?![\d-])/.exec(address)?.[1];
+  if (postal) out.postalCode = postal;
+  return out;
+}
+
+function nameIn(list: string[]): { firstName: string; lastName: string } | undefined {
+  const said = labelled(list, /^(?:full\s+)?name\b/i);
+  const fromLabel = said ? splitName(said) : undefined;
+  if (fromLabel) return fromLabel;
+  // the name heads a resume: the first piece that reads as one
+  const top = list.slice(0, 15);
+  for (let i = 0; i < top.length; i++) {
+    if (NOT_A_NAME.test(top[i]) || PLACE_WORD.test(top[i])) continue;
+    const split = splitName(top[i]);
+    if (!split) continue;
+    // a long name set on two lines appears whole further down: take the whole one
+    const start = top[i].replace(/\s+/g, ' ').toLowerCase();
+    const whole = list.find((p) => p.length > top[i].length && p.replace(/\s+/g, ' ').toLowerCase().startsWith(`${start} `) && !NOT_A_NAME.test(p) && splitName(p));
+    return whole ? splitName(whole) : split;
+  }
+  return undefined;
+}
+
 function fromResume(text: string, today: string): DocFields {
+  const list = pieces(text);
   const out: DocFields = {};
+  const name = nameIn(list);
+  if (name) Object.assign(out, name);
+  const cnic = cnicIn(text);
+  if (cnic) out.cnic = cnic;
+  const born = /\b(?:date\s+of\s+birth|d\.?\s?o\.?\s?b\.?|birth\s?date|born(?:\s+on)?)\b\s*[:\-–]?\s*([^\n]{0,40})/i.exec(text);
+  // without a label: a piece that is a date and nothing else, on which the person could have been born
+  const dob =
+    (born ? datesIn(born[1]).find((d) => birthLike(d, today)) : undefined) ??
+    list.filter((p) => p.length <= 20 && datesIn(p).length === 1 && /^[\w\s.,/-]+$/.test(p) && !/\d{4}\s*[-–]/.test(p)).map((p) => datesIn(p)[0]).find((d) => birthLike(d, today));
+  if (dob) out.dateOfBirth = dob;
+  const gender = genderIn(text, list);
+  if (gender) out.gender = gender;
   const email = emailIn(text);
   if (email) out.email = email;
   const phone = phoneIn(text);
   if (phone) out.phone = phone;
-  const cnic = cnicIn(text);
-  if (cnic) out.cnic = cnic;
-  const born = /\b(?:date\s+of\s+birth|d\.?\s?o\.?\s?b\.?|born(?:\s+on)?)\b\s*[:\-–]?\s*([^\n]{0,40})/i.exec(text);
-  const dob = born ? datesIn(born[1]).find((d) => birthLike(d, today)) : undefined;
-  if (dob) out.dateOfBirth = dob;
-  // the name heads a resume: the first line that reads as one
-  for (const line of text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 4)) {
-    if (/resume|curriculum|vitae|\bcv\b|profile|@|\d/i.test(line)) continue;
-    const split = splitName(line);
-    if (split) {
-      Object.assign(out, split);
-      break;
-    }
-  }
+  Object.assign(out, addressIn(list));
   return out;
 }
 

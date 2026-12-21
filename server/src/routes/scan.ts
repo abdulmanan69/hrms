@@ -22,7 +22,7 @@ import { canRead, readDocument, readerBackend } from '../services/docReader.js';
 
 const KIND: Record<string, DocKind> = { cnic: 'cnic', cnic_back: 'cnic', resume: 'resume', other: 'other' };
 const LABEL: Record<string, string> = { cnic: 'CNIC front', cnic_back: 'CNIC back', resume: 'Resume', other: 'Other document' };
-const FIELDS: DocField[] = ['firstName', 'lastName', 'cnic', 'dateOfBirth', 'gender', 'email', 'phone'];
+const FIELDS: DocField[] = ['firstName', 'lastName', 'cnic', 'dateOfBirth', 'gender', 'email', 'phone', 'address1', 'city', 'postalCode'];
 /** the newest of each kind is enough, and keeps one scan short */
 const MAX_DOCS = 5;
 
