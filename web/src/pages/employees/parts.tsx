@@ -69,9 +69,8 @@ export function UploadDocumentModal({
     onSuccess: (res) => {
       invalidate();
       toast(
-        res.blockers.length === 0
-          ? `${DOCUMENT_LABELS[type]} uploaded`
-          : `${DOCUMENT_LABELS[type]} uploaded. Still missing: ${res.blockers.join(', ')}`,
+        (res.blockers.length === 0 ? `${DOCUMENT_LABELS[type]} uploaded` : `${DOCUMENT_LABELS[type]} uploaded. Still missing: ${res.blockers.join(', ')}`) +
+          (res.photoSet ? '. The picture in it is now the photo' : ''),
       );
       onClose();
     },

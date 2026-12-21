@@ -43,8 +43,8 @@ import { requirePermission } from '../auth/plugin.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { todayISO } from '../lib/dates.js';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
-import { deleteUpload, saveUpload, sendUpload, storeBuffer, uploadMime, uploadProblem } from '../lib/uploads.js';
-import { uploadedPhoto } from '../services/docPhotos.js';
+import { deleteUpload, readUpload, saveUpload, sendUpload, storeBuffer, uploadMime, uploadProblem } from '../lib/uploads.js';
+import { storePhotoFrom, uploadedPhoto } from '../services/docPhotos.js';
 import {
   ApplyProblems,
   DEFAULT_APPLY_FORM,
@@ -240,6 +240,9 @@ async function takeSubmission(link: LinkRow, raw: unknown, cv: Cv | null, cvProb
         sizeBytes: saved.sizeBytes,
         uploadedBy: null,
       });
+      // the picture in the CV becomes the candidate's photo when they have none
+      const photo = cand.photoStored ? null : await storePhotoFrom(tx, cv.buffer, cv.mimeType);
+      if (photo) await tx.update(candidates).set({ photoStored: photo }).where(eq(candidates.id, cand.id));
     }
 
     const name = fullName(cand);
@@ -626,6 +629,7 @@ export async function applyAdminRoutes(app: FastifyInstance): Promise<void> {
       file.file.resume();
       throw new NotFoundError('Candidate not found');
     }
+    let photoSet = false;
     const doc = await db.transaction(async (tx) => {
       const saved = await saveUpload(file, tx);
       const [row] = await tx
@@ -647,10 +651,20 @@ export async function applyAdminRoutes(app: FastifyInstance): Promise<void> {
         summary: `uploaded ${type === 'resume' ? 'the CV' : 'a document'} of ${fullName(cand)}`,
         after: { candidateId: id, type, fileName: row.fileName, sizeBytes: row.sizeBytes },
       });
+      // the picture in the CV becomes the candidate's photo when they have none
+      if (!cand.photoStored) {
+        const stored = await readUpload(saved.storedName, tx);
+        const photo = stored && (await storePhotoFrom(tx, stored.body, stored.mimeType));
+        if (photo) {
+          await tx.update(candidates).set({ photoStored: photo }).where(eq(candidates.id, id));
+          await writeAudit(tx, req, { action: 'update', entity: 'candidate', entityId: id, summary: `set the photo of ${fullName(cand)} from the uploaded ${type === 'resume' ? 'CV' : 'document'}` });
+          photoSet = true;
+        }
+      }
       return row;
     });
     const { storedName: _s, deletedAt: _d, ...document } = doc;
-    return reply.status(201).send({ document });
+    return reply.status(201).send({ document, photoSet });
   });
 
   app.get('/candidates/:id/documents/:docId/download', view, async (req, reply) => {

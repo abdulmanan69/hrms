@@ -454,9 +454,9 @@ function DocumentsCard({ candidateId, documents, canManage }: { candidateId: num
   const [removing, setRemoving] = useState<CandidateDocument | null>(null);
   const upload = useMutation({
     mutationFn: (file: File) => applyApi.uploadDocument(candidateId, file),
-    onSuccess: () => {
+    onSuccess: (res) => {
       invalidateRecruitment(qc);
-      toast('CV uploaded');
+      toast(res.photoSet ? 'CV uploaded. The picture in it is now the photo' : 'CV uploaded');
     },
     onError: (e: Error) => toast(e.message, 'bad'),
   });

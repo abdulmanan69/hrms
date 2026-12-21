@@ -25,8 +25,8 @@ import { isISODate } from '../lib/dates.js';
 import { writeAudit } from '../lib/audit.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { sendCsv, toCsv } from '../lib/csv.js';
-import { deleteUpload, saveUpload, sendUpload, storeBuffer } from '../lib/uploads.js';
-import { uploadedPhoto } from '../services/docPhotos.js';
+import { deleteUpload, readUpload, saveUpload, sendUpload, storeBuffer } from '../lib/uploads.js';
+import { storePhotoFrom, uploadedPhoto } from '../services/docPhotos.js';
 import { activationBlockers, createEmployee } from '../services/employees.js';
 import { employeeNameSql, fullName } from '../services/people.js';
 import {
@@ -665,6 +665,7 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
       file.file.resume();
       throw new NotFoundError(`No employee with SIP ID ${sipId}`);
     }
+    let photoSet = false;
     // file and record are written together: a failed insert leaves no orphan file
     const doc = await db.transaction(async (tx) => {
       const saved = await saveUpload(file, tx);
@@ -687,11 +688,22 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
         summary: `uploaded ${DOC_PHRASE[type.data]} for ${fullName(emp)}`,
         after: { sipId, type: row.type, fileName: row.fileName, sizeBytes: row.sizeBytes, uploadedSize: saved.originalSize, storedSize: saved.storedSize },
       });
+      // a resume often carries the person's picture: it becomes their photo when they have none
+      if (!emp.photoStored && (row.type === 'resume' || row.type === 'other')) {
+        const stored = await readUpload(saved.storedName, tx);
+        const photo = stored && (await storePhotoFrom(tx, stored.body, stored.mimeType));
+        if (photo) {
+          await tx.update(employees).set({ photoStored: photo, updatedAt: new Date() }).where(eq(employees.sipId, sipId));
+          await writeAudit(tx, req, { action: 'update', entity: 'employee', entityId: sipId, summary: `set the photo of ${fullName(emp)} from the uploaded ${row.type === 'resume' ? 'resume' : 'document'}` });
+          photoSet = true;
+        }
+      }
       return row;
     });
     const { storedName: _s, deletedAt: _d, ...document } = doc;
     return reply.status(201).send({
       document,
+      photoSet,
       blockers: emp.status === 'active' ? [] : await activationBlockers(db, sipId),
     });
   });

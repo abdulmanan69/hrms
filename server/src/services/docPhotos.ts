@@ -11,7 +11,9 @@ import type { FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { config } from '../config.js';
 import { ValidationError } from '../lib/errors.js';
-import { uploadMime, uploadProblem } from '../lib/uploads.js';
+import type { DbOrTx } from '../db/client.js';
+import { storeBuffer, uploadMime, uploadProblem } from '../lib/uploads.js';
+import { canRead, readDocument } from './docReader.js';
 
 const MAX_PIXELS = 50_000_000;
 /** shortest side a picture needs to be a usable photo */
@@ -85,4 +87,25 @@ export async function uploadedPhoto(req: FastifyRequest): Promise<Buffer> {
   const problem = uploadProblem(input, mime);
   if (problem) throw new ValidationError(problem);
   return squarePhoto(input);
+}
+
+/**
+ * For a document that was just uploaded for a person with no photo yet: the
+ * first picture in it that could be their photo is stored, and its reference
+ * ('db:<id>') comes back for the person's row. Null when the document holds
+ * no such picture, is itself a photo or a scan, or cannot be read; it never
+ * throws, so an upload is never lost over it.
+ */
+export async function storePhotoFrom(tx: DbOrTx, bytes: Buffer, mimeType: string): Promise<string | null> {
+  if (mimeType.startsWith('image/') || !canRead(mimeType)) return null;
+  try {
+    const { images } = await readDocument(bytes, mimeType);
+    const [first] = await photoCandidates(images);
+    if (!first) return null;
+    const photo = await squarePhoto(Buffer.from(first.slice(first.indexOf(',') + 1), 'base64'));
+    return (await storeBuffer(tx, photo, 'photo.jpg', 'image/jpeg', { asIs: true })).storedName;
+  } catch (err) {
+    if (err instanceof ValidationError) return null;
+    throw err;
+  }
 }

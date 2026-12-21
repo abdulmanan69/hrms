@@ -256,7 +256,7 @@ export const employeesApi = {
   setPhoto: (sipId: string, file: File) => upload<EmployeeDetail>(`/employees/${enc(sipId)}/photo`, file),
   removePhoto: (sipId: string) => api<EmployeeDetail>(`/employees/${enc(sipId)}/photo`, { method: 'DELETE' }),
   uploadDocument: (sipId: string, type: DocumentType, file: File) =>
-    upload<{ document: EmployeeDocument; blockers: string[] }>(`/employees/${enc(sipId)}/documents`, file, { type }),
+    upload<{ document: EmployeeDocument; blockers: string[]; photoSet?: boolean }>(`/employees/${enc(sipId)}/documents`, file, { type }),
   deleteDocument: (sipId: string, docId: number) =>
     api<{ ok: true; blockers: string[] }>(`/employees/${enc(sipId)}/documents/${docId}`, { method: 'DELETE' }),
   documentUrl: (sipId: string, docId: number, download = false) =>
