@@ -50,6 +50,8 @@ export interface EmployeeDocument {
 }
 
 export interface EmployeeDetail {
+  /** set when the person has a photo; changes when the photo does */
+  photoStored?: string | null;
   /** the same person as an employee of another company; empty for people who may not see it */
   elsewhere?: ElsewhereRecord[];
   sipId: string;
@@ -249,6 +251,10 @@ export const employeesApi = {
     api<BulkResult>('/employees/bulk-status', { method: 'POST', body: { sipIds, action, reason } }),
   history: (sipId: string, page = 1) => api<Paged<HistoryRow>>(`/employees/${enc(sipId)}/history`, { query: { page, pageSize: 50 } }),
 
+  /** address of the photo; `stored` (photoStored) makes the browser fetch a changed photo again */
+  photoUrl: (sipId: string, stored: string) => downloadUrl(`/employees/${enc(sipId)}/photo`, { v: stored }),
+  setPhoto: (sipId: string, file: File) => upload<EmployeeDetail>(`/employees/${enc(sipId)}/photo`, file),
+  removePhoto: (sipId: string) => api<EmployeeDetail>(`/employees/${enc(sipId)}/photo`, { method: 'DELETE' }),
   uploadDocument: (sipId: string, type: DocumentType, file: File) =>
     upload<{ document: EmployeeDocument; blockers: string[] }>(`/employees/${enc(sipId)}/documents`, file, { type }),
   deleteDocument: (sipId: string, docId: number) =>

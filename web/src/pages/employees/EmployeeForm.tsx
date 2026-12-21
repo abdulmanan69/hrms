@@ -8,7 +8,7 @@ import { EMPLOYMENT_STATUSES, empKeys, employeesApi, type EmployeeDetail, type E
 import { useInvalidateEmployees } from './parts';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { ElsewhereCheck } from '../../components/Elsewhere';
-import { FillFromDocument, type DocField } from '../../components/DocScan';
+import { FillFromDocument, PhotoPick, dataUrlFile, type DocField } from '../../components/DocScan';
 
 type FormState = Record<
   | 'firstName'
@@ -141,6 +141,9 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
   const navigate = useNavigate();
   const invalidate = useInvalidateEmployees();
   const [f, setF] = useState<FormState>(existing ? fromEmployee(existing) : EMPTY);
+  // pictures the document read for this form gave, and the one picked as the photo
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [photo, setPhoto] = useState<string | null>(null);
   const showSensitive = existing ? existing.sensitiveVisible : true;
   const bankSaver = useSaveToList('banks');
   const citySaver = useSaveToList('cities');
@@ -168,9 +171,13 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
   }, [designationOptions, f.designationId, desigs.data]);
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const body = toInput(f, showSensitive);
-      return existing ? employeesApi.update(existing.sipId, body) : employeesApi.create({ ...body, sipId: f.sipId.trim() || undefined });
+      if (existing) return employeesApi.update(existing.sipId, body);
+      const emp = await employeesApi.create({ ...body, sipId: f.sipId.trim() || undefined });
+      // the record is saved either way: a photo that fails can be set from the profile
+      if (photo) await employeesApi.setPhoto(emp.sipId, dataUrlFile(photo)).catch(() => toast('The photo was not saved. Set it from the profile', 'bad'));
+      return emp;
     },
     onSuccess: (emp) => {
       if (showSensitive) bankSaver.commit(f.bankName);
@@ -232,7 +239,11 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
 
       {!existing && (
         <FillFromDocument
-          className="mb-6"
+          className={photos.length ? 'mb-3' : 'mb-6'}
+          onPhotos={(found) => {
+            setPhotos(found);
+            setPhoto(null);
+          }}
           onFields={(fields) => {
             const add: Partial<Record<DocField, string>> = {};
             for (const [k, v] of Object.entries(fields) as Array<[DocField, string]>) {
@@ -242,6 +253,11 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
             return Object.keys(add).length;
           }}
         />
+      )}
+      {!existing && photos.length > 0 && (
+        <div className="mb-6">
+          <PhotoPick photos={photos} chosen={photo} onChoose={setPhoto} />
+        </div>
       )}
       <ElsewhereCheck cnic={f.cnic} phones={[f.phone, f.altPhone]} className="mb-6" />
 

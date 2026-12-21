@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Check, Pencil, Upload } from 'lucide-react';
 import {
-  Avatar,
   Card,
   CardHead,
   ConfirmModal,
@@ -22,6 +21,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { ElsewhereAlert } from '../../components/Elsewhere';
 import { ReadDocumentsButton } from '../../components/DocScan';
+import { PersonPhoto } from '../../components/PersonPhoto';
 import { date, dateTime, label } from '../../lib/format';
 import { empKeys, employeesApi, type DocumentType, type EmployeeDetail } from '../../api/employees';
 import { EmployeeSalaryPanel } from '../payroll/EmployeeSalaryPanel';
@@ -106,7 +106,12 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-4">
-            <Avatar name={emp.name} size={56} />
+            <PersonPhoto
+              name={emp.name}
+              src={emp.photoStored ? employeesApi.photoUrl(emp.sipId, emp.photoStored) : null}
+              onSet={manage ? async (file) => qc.setQueryData(empKeys.detail(emp.sipId), await employeesApi.setPhoto(emp.sipId, file)) : undefined}
+              onRemove={async () => qc.setQueryData(empKeys.detail(emp.sipId), await employeesApi.removePhoto(emp.sipId))}
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-[28px] font-medium leading-tight tracking-[-0.01em]">{emp.name}</h1>
@@ -216,6 +221,7 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
                         await employeesApi.update(emp.sipId, values);
                         await qc.invalidateQueries({ queryKey: empKeys.detail(emp.sipId) });
                       }}
+                      setPhoto={async (file) => qc.setQueryData(empKeys.detail(emp.sipId), await employeesApi.setPhoto(emp.sipId, file))}
                     />
                   )}
                   <button className="btn-secondary btn-sm" onClick={() => setUploading(true)}>

@@ -162,8 +162,9 @@ export function StatusTag({ value, text }: { value: string; text?: string }) {
   return <Tag tone={STATUS_TONES[value] ?? 'neutral'}>{content}</Tag>;
 }
 
-export function Avatar({ name, size = 32 }: { name: string; size?: 24 | 32 | 40 | 56 }) {
+export function Avatar({ name, size = 32, photo }: { name: string; size?: 24 | 32 | 40 | 56; /** address of the person's photo, shown in place of the initials */ photo?: string | null }) {
   const text = size >= 40 ? 'text-sm' : 'text-xs';
+  if (photo) return <img src={photo} alt="" className="shrink-0 rounded-full bg-raised object-cover" style={{ width: size, height: size }} />;
   return (
     <span
       className={`grid shrink-0 place-items-center rounded-full bg-raised font-medium text-ink-2 ${text}`}

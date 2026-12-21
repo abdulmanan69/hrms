@@ -25,7 +25,8 @@ import { isISODate } from '../lib/dates.js';
 import { writeAudit } from '../lib/audit.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { sendCsv, toCsv } from '../lib/csv.js';
-import { saveUpload, sendUpload } from '../lib/uploads.js';
+import { deleteUpload, saveUpload, sendUpload, storeBuffer } from '../lib/uploads.js';
+import { uploadedPhoto } from '../services/docPhotos.js';
 import { activationBlockers, createEmployee } from '../services/employees.js';
 import { employeeNameSql, fullName } from '../services/people.js';
 import {
@@ -553,6 +554,46 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
     const { sipId } = sipParams.parse(req.params);
     const { reason } = z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {});
     await db.transaction((tx) => changeStatus(tx, req, sipId, 'reactivate', reason ?? null));
+    return employeeDetail(db, req.auth, sipId);
+  });
+
+  /* -------------------------------- photo ------------------------------- */
+
+  app.get('/:sipId/photo', async (req, reply) => {
+    const { sipId } = sipParams.parse(req.params);
+    await assertCanReadEmployee(req.auth, sipId);
+    const emp = await loadEmployee(db, sipId);
+    if (!emp.photoStored) throw new NotFoundError('No photo on this record');
+    return sendUpload(reply, { storedName: emp.photoStored, fileName: 'photo.jpg' });
+  });
+
+  app.post('/:sipId/photo', manage, async (req) => {
+    const { sipId } = sipParams.parse(req.params);
+    const photo = await uploadedPhoto(req);
+    await db.transaction(async (tx) => {
+      const emp = await loadEmployee(tx, sipId);
+      const saved = await storeBuffer(tx, photo, 'photo.jpg', 'image/jpeg', { asIs: true });
+      await tx.update(employees).set({ photoStored: saved.storedName, updatedAt: new Date() }).where(eq(employees.sipId, sipId));
+      if (emp.photoStored) await deleteUpload(emp.photoStored, tx);
+      await writeAudit(tx, req, {
+        action: 'update',
+        entity: 'employee',
+        entityId: sipId,
+        summary: `${emp.photoStored ? 'changed' : 'set'} the photo of ${fullName(emp)}`,
+      });
+    });
+    return employeeDetail(db, req.auth, sipId);
+  });
+
+  app.delete('/:sipId/photo', manage, async (req) => {
+    const { sipId } = sipParams.parse(req.params);
+    await db.transaction(async (tx) => {
+      const emp = await loadEmployee(tx, sipId);
+      if (!emp.photoStored) return;
+      await tx.update(employees).set({ photoStored: null, updatedAt: new Date() }).where(eq(employees.sipId, sipId));
+      await deleteUpload(emp.photoStored, tx);
+      await writeAudit(tx, req, { action: 'update', entity: 'employee', entityId: sipId, summary: `removed the photo of ${fullName(emp)}` });
+    });
     return employeeDetail(db, req.auth, sipId);
   });
 

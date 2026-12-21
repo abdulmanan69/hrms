@@ -155,6 +155,9 @@ export const applyApi = {
   deleteLink: (id: number) => api<{ ok: true }>(`${R}/apply/links/${id}`, { method: 'DELETE' }),
   submissions: (linkId?: number) => api<{ data: Submission[] }>(`${R}/apply/submissions`, { query: { linkId } }).then((r) => r.data),
 
+  photoUrl: (candidateId: number, stored: string) => `${API_BASE}${R}/candidates/${candidateId}/photo?v=${encodeURIComponent(stored)}`,
+  setPhoto: (candidateId: number, file: File) => upload<{ photoStored: string }>(`${R}/candidates/${candidateId}/photo`, file),
+  removePhoto: (candidateId: number) => api<{ photoStored: null }>(`${R}/candidates/${candidateId}/photo`, { method: 'DELETE' }),
   uploadDocument: (candidateId: number, file: File) => upload<{ document: CandidateDocument }>(`${R}/candidates/${candidateId}/documents`, file, { type: 'resume' }),
   deleteDocument: (candidateId: number, docId: number) => api<{ ok: true }>(`${R}/candidates/${candidateId}/documents/${docId}`, { method: 'DELETE' }),
   documentUrl: (candidateId: number, docId: number, download = false) =>

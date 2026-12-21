@@ -127,6 +127,13 @@
       "when": 1797749511140,
       "tag": "0017_sale-reward-fields",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797922800000,
+      "tag": "0018_person-photo",
+      "breakpoints": true
     }
   ]
 }

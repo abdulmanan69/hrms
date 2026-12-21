@@ -988,6 +988,9 @@ export async function recruitmentRoutes(app: FastifyInstance): Promise<void> {
         `hired ${fullName(cand)} as ${desig.title} (SIP ${emp.sipId})`,
       );
       await tx.update(applications).set({ nextFollowupDate: null }).where(eq(applications.id, id));
+      // the photo set on the candidate goes with them
+      const photoCopy = cand.photoStored ? await copyUpload(tx, cand.photoStored) : null;
+      if (photoCopy) await tx.update(employees).set({ photoStored: photoCopy }).where(eq(employees.sipId, emp.sipId));
       // the CV the candidate sent goes with them: a copy on the employee record
       const cv = await latestCv(tx, cand.id);
       const cvCopy = cv ? await copyUpload(tx, cv.storedName) : null;

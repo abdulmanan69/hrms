@@ -14,6 +14,9 @@
  *   POST     /candidates/:id/documents           attach a CV to a candidate
  *   GET      /candidates/:id/documents/:docId/download
  *   DELETE   /candidates/:id/documents/:docId
+ *   GET      /candidates/:id/photo               the candidate's photo
+ *   POST     /candidates/:id/photo               set it (a picture file)
+ *   DELETE   /candidates/:id/photo
  *
  * The applicant is never told whether they are already on record: the answer
  * to a sent form is always the same thank-you line.
@@ -40,7 +43,8 @@ import { requirePermission } from '../auth/plugin.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { todayISO } from '../lib/dates.js';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
-import { saveUpload, sendUpload, storeBuffer, uploadMime, uploadProblem } from '../lib/uploads.js';
+import { deleteUpload, saveUpload, sendUpload, storeBuffer, uploadMime, uploadProblem } from '../lib/uploads.js';
+import { uploadedPhoto } from '../services/docPhotos.js';
 import {
   ApplyProblems,
   DEFAULT_APPLY_FORM,
@@ -570,6 +574,45 @@ export async function applyAdminRoutes(app: FastifyInstance): Promise<void> {
   /* ---------------- Candidate documents ---------------- */
 
   const docParams = z.object({ id: z.coerce.number().int().positive(), docId: z.coerce.number().int().positive() });
+
+  app.get('/candidates/:id/photo', view, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const [cand] = await db.select().from(candidates).where(and(eq(candidates.id, id), isNull(candidates.deletedAt)));
+    if (!cand?.photoStored) throw new NotFoundError('No photo on this record');
+    return sendUpload(reply, { storedName: cand.photoStored, fileName: 'photo.jpg' });
+  });
+
+  app.post('/candidates/:id/photo', manage, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const photo = await uploadedPhoto(req);
+    return db.transaction(async (tx) => {
+      const [cand] = await tx.select().from(candidates).where(and(eq(candidates.id, id), isNull(candidates.deletedAt)));
+      if (!cand) throw new NotFoundError('Candidate not found');
+      const saved = await storeBuffer(tx, photo, 'photo.jpg', 'image/jpeg', { asIs: true });
+      await tx.update(candidates).set({ photoStored: saved.storedName }).where(eq(candidates.id, id));
+      if (cand.photoStored) await deleteUpload(cand.photoStored, tx);
+      await writeAudit(tx, req, {
+        action: 'update',
+        entity: 'candidate',
+        entityId: id,
+        summary: `${cand.photoStored ? 'changed' : 'set'} the photo of ${fullName(cand)}`,
+      });
+      return { photoStored: saved.storedName };
+    });
+  });
+
+  app.delete('/candidates/:id/photo', manage, async (req) => {
+    const { id } = idParam.parse(req.params);
+    await db.transaction(async (tx) => {
+      const [cand] = await tx.select().from(candidates).where(and(eq(candidates.id, id), isNull(candidates.deletedAt)));
+      if (!cand) throw new NotFoundError('Candidate not found');
+      if (!cand.photoStored) return;
+      await tx.update(candidates).set({ photoStored: null }).where(eq(candidates.id, id));
+      await deleteUpload(cand.photoStored, tx);
+      await writeAudit(tx, req, { action: 'update', entity: 'candidate', entityId: id, summary: `removed the photo of ${fullName(cand)}` });
+    });
+    return { photoStored: null };
+  });
 
   app.post('/candidates/:id/documents', manage, async (req, reply) => {
     const { id } = idParam.parse(req.params);

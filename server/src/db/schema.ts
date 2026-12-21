@@ -359,6 +359,8 @@ export const candidates = pgTable(
   {
     id: serial('id').primaryKey(),
     companyId: companyId(),
+    /** the person's photo, 'db:<stored_files.id>'; null when none is set */
+    photoStored: text('photo_stored'),
     firstName: text('first_name').notNull(),
     middleInitial: text('middle_initial'),
     lastName: text('last_name').notNull(),
@@ -591,6 +593,8 @@ export const employees = pgTable(
     /** auto-generated YYYY-####, per company, immutable, never reused */
     sipId: text('sip_id').notNull(),
     sourceCandidateId: integer('source_candidate_id'),
+    /** the person's photo, 'db:<stored_files.id>'; null when none is set */
+    photoStored: text('photo_stored'),
     firstName: text('first_name').notNull(),
     middleInitial: text('middle_initial'),
     lastName: text('last_name').notNull(),

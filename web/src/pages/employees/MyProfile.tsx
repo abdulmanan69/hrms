@@ -24,7 +24,7 @@ function Mine({ emp }: { emp: EmployeeDetail }) {
     <div className="rise">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-4">
-          <Avatar name={emp.name} size={56} />
+          <Avatar name={emp.name} size={56} photo={emp.photoStored ? employeesApi.photoUrl(emp.sipId, emp.photoStored) : null} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-[28px] font-medium leading-tight tracking-[-0.01em]">{emp.name}</h1>

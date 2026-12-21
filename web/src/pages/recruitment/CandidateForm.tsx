@@ -9,7 +9,8 @@ import { cnicInput, todayISO } from '../../lib/format';
 import { Field, FormError, Modal, toast } from '../../components/ui';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { ElsewhereCheck } from '../../components/Elsewhere';
-import { FillFromDocument, type DocField } from '../../components/DocScan';
+import { FillFromDocument, PhotoPick, dataUrlFile, type DocField } from '../../components/DocScan';
+import { applyApi } from '../../api/apply';
 import { DuplicateNotice, duplicateOf, invalidateRecruitment, usePositions, useRecruitUsers } from './shared';
 
 type Form = Required<{ [K in keyof CandidateInput]: string }>;
@@ -64,6 +65,9 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
   const depts = useQuery({ queryKey: ['recruitment', 'org', 'departments'], queryFn: orgApi.departments, enabled: open && !editing });
 
   const [f, setF] = useState<Form>(EMPTY);
+  // pictures the document read for this form gave, and the one picked as the photo
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [photo, setPhoto] = useState<string | null>(null);
   const [position, setPosition] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [ownerId, setOwnerId] = useState('');
@@ -74,6 +78,8 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
   useEffect(() => {
     if (!open) return;
     setF(candidate ? fromCandidate(candidate) : EMPTY);
+    setPhotos([]);
+    setPhoto(null);
     setPosition('');
     setDepartmentId('');
     setOwnerId(user ? String(user.userId) : '');
@@ -103,7 +109,11 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
             nextFollowupDate: followup || null,
           },
         })
-        .then((r) => ({ id: r.candidate.id }));
+        .then(async (r) => {
+          // the candidate is saved either way: a photo that fails can be set from the profile
+          if (photo) await applyApi.setPhoto(r.candidate.id, dataUrlFile(photo)).catch(() => toast('The photo was not saved. Set it from the profile', 'bad'));
+          return { id: r.candidate.id };
+        });
     },
     onSuccess: ({ id }) => {
       sourceSaver.commit(f.source);
@@ -146,6 +156,10 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
       >
         {!editing && (
           <FillFromDocument
+            onPhotos={(found) => {
+              setPhotos(found);
+              setPhoto(null);
+            }}
             onFields={(fields) => {
             const add: Partial<Record<DocField, string>> = {};
             for (const [k, v] of Object.entries(fields) as Array<[DocField, string]>) {
@@ -156,6 +170,7 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
           }}
           />
         )}
+        {!editing && <PhotoPick photos={photos} chosen={photo} onChoose={setPhoto} />}
         <ElsewhereCheck cnic={f.cnic} phones={[f.phone, f.altPhone]} />
         <section className="space-y-4">
           <p className="text-sm font-medium">Identity</p>

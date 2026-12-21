@@ -145,6 +145,8 @@ export interface ApplicationInput {
 
 export interface Candidate extends Required<CandidateInput> {
   id: number;
+  /** set when the person has a photo; changes when the photo does */
+  photoStored?: string | null;
   code: string;
   name: string;
   cnic: string | null;

@@ -20,6 +20,7 @@ import { applyApi, type CandidateDocument, type HereRecord } from '../../api/app
 import { ApiError } from '../../lib/api';
 import { ElsewhereAlert } from '../../components/Elsewhere';
 import { ReadDocumentsButton } from '../../components/DocScan';
+import { PersonPhoto } from '../../components/PersonPhoto';
 import { useAuth } from '../../lib/auth';
 import { date, dateTime, fileSize, label, relative, todayISO } from '../../lib/format';
 import {
@@ -99,7 +100,18 @@ export function CandidateProfile() {
     <div>
       <PageHeader
         back={{ to: '/recruitment/candidates', label: 'Candidates' }}
-        title={c.name}
+        title={
+          <span className="inline-flex items-center gap-3">
+            <PersonPhoto
+              name={c.name}
+              size={40}
+              src={c.photoStored ? applyApi.photoUrl(c.id, c.photoStored) : null}
+              onSet={canManage ? async (file) => void (await applyApi.setPhoto(c.id, file), await q.refetch()) : undefined}
+              onRemove={async () => void (await applyApi.removePhoto(c.id), await q.refetch())}
+            />
+            {c.name}
+          </span>
+        }
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-2">
             <span className="num text-xs">{c.code}</span>
@@ -469,6 +481,10 @@ function DocumentsCard({ candidateId, documents, canManage }: { candidateId: num
                 path={`/scan/candidates/${candidateId}`}
                 apply={async (values) => {
                   await recruitmentApi.updateCandidate(candidateId, values);
+                  await qc.invalidateQueries({ queryKey: ['recruitment'] });
+                }}
+                setPhoto={async (file) => {
+                  await applyApi.setPhoto(candidateId, file);
                   await qc.invalidateQueries({ queryKey: ['recruitment'] });
                 }}
               />
