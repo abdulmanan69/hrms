@@ -62,7 +62,7 @@ async function scanStored(docs: StoredDoc[], current: Partial<Record<DocField, s
 
 export async function scanRoutes(app: FastifyInstance): Promise<void> {
   app.post('/file', { preHandler: requirePermission('recruitment.manage', 'employees.manage') }, async (req) => {
-    const { kind } = z.object({ kind: z.enum(['cnic', 'resume', 'other']).default('other') }).parse(req.query);
+    const { kind, text: asText } = z.object({ kind: z.enum(['cnic', 'resume', 'other']).default('other'), text: z.enum(['1']).optional() }).parse(req.query);
     const file = await req.file();
     if (!file) throw new ValidationError('Attach a file');
     if (!canRead(file.mimetype)) {
@@ -77,8 +77,10 @@ export async function scanRoutes(app: FastifyInstance): Promise<void> {
     }
     const problem = input.length === 0 ? 'The file is empty' : uploadProblem(input, file.mimetype);
     if (problem) throw new ValidationError(problem);
-    const fields = fieldsFrom(await readDocument(input, file.mimetype), kind, todayISO());
-    return { engine: readerBackend(), fields };
+    const text = await readDocument(input, file.mimetype);
+    const fields = fieldsFrom(text, kind, todayISO());
+    // the raw text, for checking why a document gave nothing; only when asked for
+    return { engine: readerBackend(), fields, ...(asText ? { text } : {}) };
   });
 
   app.post('/candidates/:id', { preHandler: requirePermission('recruitment.manage') }, async (req) => {
