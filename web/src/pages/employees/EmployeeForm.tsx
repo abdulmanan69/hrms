@@ -8,6 +8,7 @@ import { EMPLOYMENT_STATUSES, empKeys, employeesApi, type EmployeeDetail, type E
 import { useInvalidateEmployees } from './parts';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { ElsewhereCheck } from '../../components/Elsewhere';
+import { FillFromDocument, type DocField } from '../../components/DocScan';
 
 type FormState = Record<
   | 'firstName'
@@ -229,6 +230,19 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
         }
       />
 
+      {!existing && (
+        <FillFromDocument
+          className="mb-6"
+          onFields={(fields) => {
+            const add: Partial<Record<DocField, string>> = {};
+            for (const [k, v] of Object.entries(fields) as Array<[DocField, string]>) {
+              if (v && !String(f[k] ?? '').trim()) add[k] = v;
+            }
+            setF((x) => ({ ...x, ...add }));
+            return Object.keys(add).length;
+          }}
+        />
+      )}
       <ElsewhereCheck cnic={f.cnic} phones={[f.phone, f.altPhone]} className="mb-6" />
 
       {save.error && (

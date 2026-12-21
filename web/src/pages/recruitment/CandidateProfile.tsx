@@ -19,6 +19,7 @@ import {
 import { applyApi, type CandidateDocument, type HereRecord } from '../../api/apply';
 import { ApiError } from '../../lib/api';
 import { ElsewhereAlert } from '../../components/Elsewhere';
+import { ReadDocumentsButton } from '../../components/DocScan';
 import { useAuth } from '../../lib/auth';
 import { date, dateTime, fileSize, label, relative, todayISO } from '../../lib/format';
 import {
@@ -463,10 +464,19 @@ function DocumentsCard({ candidateId, documents, canManage }: { candidateId: num
         meta={documents.length > 1 ? `${documents.length} files, newest first` : undefined}
         actions={
           canManage && (
-            <button className="btn-ghost btn-sm" disabled={upload.isPending} onClick={() => input.current?.click()}>
-              <Upload {...ICON} />
-              {upload.isPending ? 'Uploading' : 'Upload CV'}
-            </button>
+            <div className="flex items-center gap-1">
+              <ReadDocumentsButton
+                path={`/scan/candidates/${candidateId}`}
+                apply={async (values) => {
+                  await recruitmentApi.updateCandidate(candidateId, values);
+                  await qc.invalidateQueries({ queryKey: ['recruitment'] });
+                }}
+              />
+              <button className="btn-ghost btn-sm" disabled={upload.isPending} onClick={() => input.current?.click()}>
+                <Upload {...ICON} />
+                {upload.isPending ? 'Uploading' : 'Upload CV'}
+              </button>
+            </div>
           )
         }
       />

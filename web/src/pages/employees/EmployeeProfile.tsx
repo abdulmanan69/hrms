@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Check, Pencil, Upload } from 'lucide-react';
 import {
   Avatar,
@@ -21,6 +21,7 @@ import {
 } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { ElsewhereAlert } from '../../components/Elsewhere';
+import { ReadDocumentsButton } from '../../components/DocScan';
 import { date, dateTime, label } from '../../lib/format';
 import { empKeys, employeesApi, type DocumentType, type EmployeeDetail } from '../../api/employees';
 import { EmployeeSalaryPanel } from '../payroll/EmployeeSalaryPanel';
@@ -48,6 +49,7 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
   const { user, can } = useAuth();
   const invalidate = useInvalidateEmployees();
   const manage = can('employees.manage');
+  const qc = useQueryClient();
   const docsManage = can('documents.manage', 'employees.manage');
   const own = user?.sipId === emp.sipId;
   const showSalary = can('payroll.view') || own;
@@ -205,10 +207,22 @@ function Profile({ emp }: { emp: EmployeeDetail }) {
             meta="CNIC copy and signed contract are required before the record can go active"
             actions={
               docsManage && (
-                <button className="btn-secondary btn-sm" onClick={() => setUploading(true)}>
-                  <Upload {...ICON} className="text-ink-3" />
-                  Upload
-                </button>
+                <div className="flex items-center gap-2">
+                  {manage && (
+                    <ReadDocumentsButton
+                      className="btn-secondary btn-sm"
+                      path={`/scan/employees/${encodeURIComponent(emp.sipId)}`}
+                      apply={async (values) => {
+                        await employeesApi.update(emp.sipId, values);
+                        await qc.invalidateQueries({ queryKey: empKeys.detail(emp.sipId) });
+                      }}
+                    />
+                  )}
+                  <button className="btn-secondary btn-sm" onClick={() => setUploading(true)}>
+                    <Upload {...ICON} className="text-ink-3" />
+                    Upload
+                  </button>
+                </div>
               )
             }
           />

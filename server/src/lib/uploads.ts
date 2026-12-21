@@ -247,6 +247,15 @@ function dbId(storedName: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** The bytes of a stored file as served, null when it is not in the database. */
+export async function readUpload(storedName: string, tx: DbOrTx = db): Promise<{ body: Buffer; mimeType: string } | null> {
+  const id = dbId(storedName);
+  if (!id) return null;
+  const [f] = await tx.select().from(storedFiles).where(eq(storedFiles.id, id));
+  if (!f) return null;
+  return { body: f.encoding === 'br' ? await unbrotli(f.data) : f.data, mimeType: f.mimeType };
+}
+
 /** Removes a stored file (used to roll back an upload whose record failed to save). */
 export async function deleteUpload(storedName: string, tx: DbOrTx = db): Promise<void> {
   const id = dbId(storedName);

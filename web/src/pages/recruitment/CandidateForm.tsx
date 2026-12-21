@@ -9,6 +9,7 @@ import { cnicInput, todayISO } from '../../lib/format';
 import { Field, FormError, Modal, toast } from '../../components/ui';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { ElsewhereCheck } from '../../components/Elsewhere';
+import { FillFromDocument, type DocField } from '../../components/DocScan';
 import { DuplicateNotice, duplicateOf, invalidateRecruitment, usePositions, useRecruitUsers } from './shared';
 
 type Form = Required<{ [K in keyof CandidateInput]: string }>;
@@ -143,6 +144,18 @@ export function CandidateFormModal({ open, onClose, candidate }: { open: boolean
           m.mutate(false);
         }}
       >
+        {!editing && (
+          <FillFromDocument
+            onFields={(fields) => {
+            const add: Partial<Record<DocField, string>> = {};
+            for (const [k, v] of Object.entries(fields) as Array<[DocField, string]>) {
+              if (v && !String(f[k] ?? '').trim()) add[k] = v;
+            }
+            setF((x) => ({ ...x, ...add }));
+            return Object.keys(add).length;
+          }}
+          />
+        )}
         <ElsewhereCheck cnic={f.cnic} phones={[f.phone, f.altPhone]} />
         <section className="space-y-4">
           <p className="text-sm font-medium">Identity</p>

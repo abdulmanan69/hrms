@@ -20,6 +20,7 @@ import { recruitmentRoutes } from './routes/recruitment.js';
 import { applyAdminRoutes, publicApplyRoutes } from './routes/apply.js';
 import { offerAdminRoutes, publicOfferRoutes } from './routes/offer.js';
 import { employeeRoutes } from './routes/employees.js';
+import { scanRoutes } from './routes/scan.js';
 import { payrollRoutes } from './routes/payroll.js';
 import { leaveRoutes } from './routes/leave.js';
 import { platformRoutes } from './routes/platform.js';
@@ -192,6 +193,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(applyAdminRoutes, { prefix: '/recruitment' });
       await api.register(offerAdminRoutes, { prefix: '/recruitment' });
       await api.register(employeeRoutes, { prefix: '/employees' });
+      await api.register(scanRoutes, { prefix: '/scan' });
       await api.register(payrollRoutes, { prefix: '/payroll' });
       await api.register(leaveRoutes, { prefix: '/leave' });
       await api.register(integrationRoutes, { prefix: '/integrations' });
