@@ -9,6 +9,7 @@
  *   DELETE /connect/:system/links                     unlink one account
  *   POST   /connect/:system/metrics                   report figures per account
  *   POST   /connect/:system/sales                     report sales (closer and fronter credit)
+ *   PUT    /connect/:system/clients                   the system's client list, for the perk rules
  *   GET    /connect/:system/attendance/settings       how shift days are cut (time zone, boundary)
  *   POST   /connect/:system/attendance                report dialer activity per person and shift day
  *   GET    /connect/employees/:sipId                  one person's accounts and figures
@@ -28,7 +29,7 @@ import { addDays, todayISO } from '../lib/dates.js';
 import { ValidationError } from '../lib/errors.js';
 import { employeeNameSql } from '../services/people.js';
 import { closedMonths } from '../services/sales.js';
-import { getSetting } from '../services/settings.js';
+import { getSetting, setSetting } from '../services/settings.js';
 
 const systemParam = z.object({ system: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/, 'System names are lowercase, e.g. vicidial') });
 const externalId = z.string().trim().min(1).max(100);
@@ -675,6 +676,20 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
 
   /** One person's accounts in other systems and their latest figures (for the profile). */
   /** How a reporting system must cut shift days, so both sides agree on what "a day" is. */
+  /**
+   * The sending system's full client list, e.g. the CRM's. It replaces the
+   * list sent before and fills the client choice of the perk rules; the name
+   * must be written the same way as the `client` on the sales it sends.
+   */
+  app.put('/:system/clients', { preHandler: requirePermission('sales.write') }, async (req) => {
+    const { system } = systemParam.parse(req.params);
+    const body = z.object({ clients: z.array(z.string().trim().min(1).max(120)).max(2000) }).parse(req.body);
+    const seen = new Set<string>();
+    const names = body.clients.filter((c) => !seen.has(c.toLowerCase()) && seen.add(c.toLowerCase())).sort((a, b) => a.localeCompare(b));
+    await setSetting(db, 'saleClients', { names, system, updatedAt: new Date().toISOString() }, req.auth.userId);
+    return { ok: true, clients: names.length };
+  });
+
   app.get('/:system/attendance/settings', { preHandler: requirePermission('attendance.write', 'attendance.view') }, async () => {
     const s = await getSetting(db, 'attendance');
     return { timeZone: s.timeZone, dayStartsAt: s.dayStartsAt };

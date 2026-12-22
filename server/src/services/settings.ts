@@ -214,6 +214,8 @@ export const DEFAULT_SETTINGS = {
   } satisfies IncentiveSettings as IncentiveSettings,
   // no rules = sales earn the normal incentive only, and a cancelled sale still counts
   saleRewards: { rules: [] } satisfies RewardSettings as RewardSettings,
+  // the client list another system (the CRM) sent, for the client choice in the perk rules
+  saleClients: { names: [] } as { names: string[]; system?: string; updatedAt?: string },
   company: { name: 'WaveTech', currency: 'PKR' } satisfies CompanySettings as CompanySettings,
   attendance: DEFAULT_ATTENDANCE as AttendanceSettings,
   salaryComponents: DEFAULT_SALARY_COMPONENTS as SalaryComponentSettings,

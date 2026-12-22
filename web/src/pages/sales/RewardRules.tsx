@@ -145,9 +145,21 @@ function RuleForm({ rule: r, clients, onChange }: { rule: RewardRule; clients: s
         <Field label="Rule name" required>
           <input className="input" value={r.name} maxLength={80} onChange={(e) => set('name', e.target.value)} />
         </Field>
-        <Field label="Client" hint="As the sales carry it. Empty = every client">
-          <input className="input" list="reward-clients" value={r.client} maxLength={120} onChange={(e) => set('client', e.target.value)} />
-          <datalist id="reward-clients">{clients.map((c) => <option key={c} value={c} />)}</datalist>
+        <Field label="Client" hint={clients.length ? 'The clients the CRM sent' : 'The CRM has sent no clients yet, so type the name as the sales carry it. Empty = every client'}>
+          {clients.length ? (
+            <select className="input" value={r.client} onChange={(e) => set('client', e.target.value)}>
+              <option value="">All clients</option>
+              {/* a client the rule was saved with stays choosable after the CRM drops it */}
+              {r.client && !clients.some((c) => c.toLowerCase() === r.client.trim().toLowerCase()) && <option value={r.client}>{r.client} (not in the CRM list)</option>}
+              {clients.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input className="input" value={r.client} maxLength={120} onChange={(e) => set('client', e.target.value)} />
+          )}
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">

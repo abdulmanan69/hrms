@@ -144,7 +144,8 @@ export const salesApi = {
   void: (id: number, reason: string) => api(`/sales/${id}/void`, { method: 'POST', body: { reason } }),
   restore: (id: number) => api(`/sales/${id}/restore`, { method: 'POST', body: {} }),
   details: (id: number, body: Partial<SaleDetails>) => api(`/sales/${id}/details`, { method: 'PUT', body }),
-  clients: () => api<{ data: string[] }>('/sales/clients'),
+  /** the clients the CRM sent, and any other a sale carries; `sent` says what the CRM last sent */
+  clients: () => api<{ data: string[]; sent?: { count: number; system: string | null; updatedAt: string | null } }>('/sales/clients'),
   rewards: () => api<RewardSettings>('/sales/rewards'),
   saveRewards: (body: RewardSettings) => api<RewardSettings>('/sales/rewards', { method: 'PUT', body }),
   plan: () => api<IncentivePlan>('/sales/plan'),

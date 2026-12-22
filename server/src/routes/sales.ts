@@ -374,7 +374,11 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
   app.get('/clients', async (req) => {
     if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage')) throw new ForbiddenError('Missing permission: sales.view');
     const rows = await db.selectDistinct({ client: sales.client }).from(sales).where(sql`${sales.client} is not null and ${sales.client} <> ''`).orderBy(asc(sales.client)).limit(500);
-    return { data: rows.map((r) => r.client!) };
+    // the list the CRM sent, and any client a sale carries that is not on it
+    const sent = await getSetting(db, 'saleClients');
+    const seen = new Set<string>();
+    const data = [...sent.names, ...rows.map((r) => r.client!)].filter((c) => !seen.has(c.toLowerCase()) && seen.add(c.toLowerCase())).sort((a, b) => a.localeCompare(b));
+    return { data, sent: { count: sent.names.length, system: sent.system ?? null, updatedAt: sent.updatedAt ?? null } };
   });
 
   app.get('/rewards', async (req) => {
