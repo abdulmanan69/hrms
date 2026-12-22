@@ -27,6 +27,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
 import { employeeNameSql } from '../services/people.js';
 import { closedMonths, incentiveOf, salesCounts } from '../services/sales.js';
+import { planFor, structureOf } from '../services/incentives.js';
 import { getSetting, setSetting, type IncentiveSettings, type RewardSettings } from '../services/settings.js';
 import { monthLabel, pkr } from '../services/payrollService.js';
 
@@ -42,7 +43,13 @@ const planSchema = z.object({
     .max(20)
     .refine((s) => new Set(s.map((x) => x.from)).size === s.length, 'Two slabs start at the same number of sales'),
 });
-const incentiveSchema = z.object({ closer: planSchema, fronter: planSchema, includeInPayroll: z.boolean() });
+const structureSchema = planSchema.extend({
+  id: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1, 'Every structure needs a name').max(60),
+  role,
+  sipIds: z.array(z.string().trim().min(1)).max(2000),
+});
+const incentiveSchema = z.object({ closer: planSchema, fronter: planSchema, structures: z.array(structureSchema).max(40).default([]), includeInPayroll: z.boolean() });
 
 const pkrAmount = z.number().int().min(0).max(100_000_000);
 const tiers = z
@@ -123,6 +130,14 @@ const rowSelect = {
   createdAt: sales.createdAt,
 };
 
+/** The names of the people on the structures, by SIP ID, for the slabs page. */
+async function structureNames(plan: IncentiveSettings): Promise<Record<string, string>> {
+  const ids = [...new Set((plan.structures ?? []).flatMap((s) => s.sipIds))];
+  if (ids.length === 0) return {};
+  const rows = await db.select({ sipId: employees.sipId, name: employeeNameSql }).from(employees).where(inArray(employees.sipId, ids));
+  return Object.fromEntries(rows.map((r) => [r.sipId, r.name]));
+}
+
 export async function salesRoutes(app: FastifyInstance): Promise<void> {
   const manage = { preHandler: requirePermission('sales.manage') };
 
@@ -172,9 +187,11 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
     const counted = await salesCounts(db, q.month, perPerson.map((p) => p.sipId));
     const people = perPerson
       .map((p) => {
-        const inc = incentiveOf(counted.get(p.sipId) ?? { closer: p.closer, fronter: p.fronter }, plan);
+        const inc = incentiveOf(counted.get(p.sipId) ?? { closer: p.closer, fronter: p.fronter }, planFor(plan, p.sipId));
         return {
           ...p,
+          closerStructure: structureOf(plan, p.sipId, 'closer')?.name ?? null,
+          fronterStructure: structureOf(plan, p.sipId, 'fronter')?.name ?? null,
           closerIncentive: inc.closer.amount,
           fronterIncentive: inc.fronter.amount,
           incentive: inc.total,
@@ -394,12 +411,42 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
     if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage') && !can(req.auth, 'team.view') && !req.auth.sipId) {
       throw new ForbiddenError('Missing permission: sales.view');
     }
-    return getSetting(db, 'incentives');
+    const plan = await getSetting(db, 'incentives');
+    // who is on which structure is for the people who run sales; anyone else gets the slabs they are paid by
+    if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage')) {
+      const { structures: _all, ...own } = req.auth.sipId ? planFor(plan, req.auth.sipId) : plan;
+      return own;
+    }
+    return { ...plan, structures: plan.structures ?? [], names: await structureNames(plan) };
   });
 
   app.put('/plan', manage, async (req) => {
     const body = incentiveSchema.parse(req.body) as IncentiveSettings;
     for (const r of ['closer', 'fronter'] as const) body[r].slabs.sort((a, b) => a.from - b.from);
+    const structures = body.structures ?? [];
+    for (const s of structures) {
+      s.slabs.sort((a, b) => a.from - b.from);
+      s.sipIds = [...new Set(s.sipIds)];
+    }
+    if (new Set(structures.map((s) => s.id)).size !== structures.length) throw new ValidationError('Two structures have the same id');
+    for (const r of ['closer', 'fronter'] as const) {
+      const mine = structures.filter((s) => s.role === r);
+      const names = mine.map((s) => s.name.toLowerCase());
+      if (new Set(names).size !== names.length) throw new ValidationError(`Two ${r} structures have the same name`);
+      const seen = new Map<string, string>();
+      for (const s of mine) {
+        for (const id of s.sipIds) {
+          if (seen.has(id)) throw new ValidationError(`SIP ${id} is on two ${r} structures: ${seen.get(id)} and ${s.name}. A person can be on one`);
+          seen.set(id, s.name);
+        }
+      }
+    }
+    const named = [...new Set(structures.flatMap((s) => s.sipIds))];
+    if (named.length) {
+      const found = new Set((await db.select({ sipId: employees.sipId }).from(employees).where(inArray(employees.sipId, named))).map((e) => e.sipId));
+      const missing = named.find((s) => !found.has(s));
+      if (missing) throw new ValidationError(`No employee with SIP ID ${missing}`);
+    }
     const before = await getSetting(db, 'incentives');
     await setSetting(db, 'incentives', body, req.auth.userId);
     const describe = (p: IncentiveSettings['closer']) =>
@@ -408,11 +455,11 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
       action: 'update',
       entity: 'incentive_plan',
       entityId: 'sales',
-      summary: `updated the sales incentive slabs (closer: ${describe(body.closer)}; fronter: ${describe(body.fronter)})`,
+      summary: `updated the sales incentive slabs (closer: ${describe(body.closer)}; fronter: ${describe(body.fronter)}${structures.length ? `; ${structures.map((s) => `${s.name} for ${s.sipIds.length} ${s.role}${s.sipIds.length === 1 ? '' : 's'}: ${describe(s)}`).join('; ')}` : ''})`,
       before,
       after: body,
     });
-    return body;
+    return { ...body, names: await structureNames(body) };
   });
 
   /** One person's month: counts, incentive with its working, and the sales. */
@@ -434,6 +481,15 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
       .where(and(eq(sales.sipId, sipId), gte(sales.saleDate, start), lte(sales.saleDate, end)))
       .orderBy(desc(sales.saleDate), desc(sales.id))
       .limit(200);
-    return { month: q.month, counts, incentive: incentiveOf(counts, plan), plan, sales: rows };
+    // the person sees the slabs they are paid by, not the whole setting with other people's names
+    const { structures: _all, ...own } = planFor(plan, sipId);
+    return {
+      month: q.month,
+      counts,
+      incentive: incentiveOf(counts, own),
+      plan: own,
+      structure: { closer: structureOf(plan, sipId, 'closer')?.name ?? null, fronter: structureOf(plan, sipId, 'fronter')?.name ?? null },
+      sales: rows,
+    };
   });
 }

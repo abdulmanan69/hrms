@@ -10,7 +10,24 @@
  *            (slabs 1→2,000, 2→5,000, 3→10,000; days of 1, 2 and 4 sales:
  *            2,000 + 5,000 + 10,000 = 17,000). Needs the sales per day.
  */
-import type { IncentivePlan } from './settings.js';
+import type { IncentivePlan, IncentiveSettings, IncentiveStructure } from './settings.js';
+
+/** The structure a person is on for a role, null when they follow the role's own slabs. */
+export function structureOf(settings: IncentiveSettings, sipId: string, role: 'closer' | 'fronter'): IncentiveStructure | null {
+  return settings.structures?.find((s) => s.role === role && s.sipIds.includes(sipId)) ?? null;
+}
+
+/** The incentive settings as they apply to one person: each role's slabs are those of the person's structure, when on one. */
+export function planFor(settings: IncentiveSettings, sipId: string): IncentiveSettings {
+  const closer = structureOf(settings, sipId, 'closer');
+  const fronter = structureOf(settings, sipId, 'fronter');
+  if (!closer && !fronter) return settings;
+  return {
+    ...settings,
+    closer: closer ? { mode: closer.mode, slabs: closer.slabs } : settings.closer,
+    fronter: fronter ? { mode: fronter.mode, slabs: fronter.slabs } : settings.fronter,
+  };
+}
 
 export interface IncentiveStep {
   from: number;

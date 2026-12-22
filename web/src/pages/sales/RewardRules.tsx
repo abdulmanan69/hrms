@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
 import { salesApi, type DiscountTier, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
-import { Card, CardHead, ErrorState, Field, FormError, ICON, Loading, Segmented, SipId, toast } from '../../components/ui';
+import { Card, CardHead, ErrorState, Field, FormError, ICON, Loading, PageHeader, Segmented, SipId, toast } from '../../components/ui';
 import { PersonPicker } from '../payroll/shared';
 
 const newRule = (): RewardRule => ({
@@ -44,8 +44,18 @@ function Num({ value, onChange, className = 'w-28', label }: { value: number | n
   );
 }
 
-/** Client-wise rewards on top of the normal incentive: who and which client a rule is for, and what it pays. */
-export function RewardRules() {
+/** The Perks page: what sales earn on top of the incentive slabs. */
+export function Perks() {
+  return (
+    <div>
+      <PageHeader eyebrow="Sales" title="Perks" subtitle="What sales earn on top of the incentive slabs: by client, by role, for named people or for everyone" />
+      <RewardRules />
+    </div>
+  );
+}
+
+/** Perks on top of the normal incentive: who and which client a rule is for, and what it pays. */
+function RewardRules() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['sales', 'rewards'], queryFn: salesApi.rewards });
   const clients = useQuery({ queryKey: ['sales', 'clients'], queryFn: salesApi.clients });
@@ -58,7 +68,7 @@ export function RewardRules() {
     mutationFn: () => salesApi.saveRewards(state!),
     onSuccess: (r) => {
       qc.setQueryData(['sales', 'rewards'], r);
-      toast('Reward rules saved');
+      toast('Perks saved');
     },
   });
 
@@ -70,10 +80,10 @@ export function RewardRules() {
   const unnamed = rules.some((r) => !r.name.trim());
 
   return (
-    <Card className="mt-4">
+    <Card>
       <CardHead
-        title="Client rewards"
-        meta="Paid on top of the incentive above. A rule can be for one client or all, one role or both, and named people or everyone"
+        title="Perk rules"
+        meta="Paid on top of the incentive slabs. A rule can be for one client or all, one role or both, and named people or everyone"
         actions={
           <button className="btn-primary btn-sm" disabled={!dirty || unnamed || save.isPending} onClick={() => save.mutate()}>
             Save rules
@@ -85,7 +95,7 @@ export function RewardRules() {
           Each sale follows one rule: a rule for named people comes before a rule for everyone, and a rule for one client before a rule for all clients. A sale no rule covers
           earns the normal incentive only, also when it is cancelled. Payroll uses the rules when a draft run is computed
         </p>
-        {rules.length === 0 && <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No rules, so sales earn the normal incentive only</p>}
+        {rules.length === 0 && <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No perks yet, so sales earn the normal incentive only</p>}
         {rules.map((r) => (
           <div key={r.id} className="rounded-lg border border-line">
             <div className="flex items-center gap-3 px-4 py-3">
@@ -93,7 +103,7 @@ export function RewardRules() {
                 {open === r.id ? <ChevronDown {...ICON} /> : <ChevronRight {...ICON} />}
               </button>
               <div className="min-w-0 flex-1">
-                <p className={`truncate text-sm ${r.enabled ? '' : 'text-ink-3 line-through'}`}>{r.name.trim() || 'New rule'}</p>
+                <p className={`truncate text-sm ${r.enabled ? '' : 'text-ink-3 line-through'}`}>{r.name.trim() || 'New perk'}</p>
                 <p className="truncate text-xs text-ink-3">
                   {r.client.trim() || 'All clients'}, {r.role === 'all' ? 'closers and fronters' : `${r.role}s`}, {r.sipIds.length ? `${r.sipIds.length} named` : 'everyone'}
                 </p>
@@ -118,7 +128,7 @@ export function RewardRules() {
             setOpen(r.id);
           }}
         >
-          <Plus {...ICON} className="text-ink-3" /> Add rule
+          <Plus {...ICON} className="text-ink-3" /> Add perk
         </button>
         {unnamed && <FormError message="Every rule needs a name" />}
         <FormError message={save.error?.message} />

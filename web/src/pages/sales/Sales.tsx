@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar as RBar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Plus, SlidersHorizontal } from 'lucide-react';
-import { currentMonth, ROLE_LABEL, salesApi, type Sale, type SalesSummary } from '../../api/sales';
+import { currentMonth, ROLE_LABEL, salesApi, type Sale, type SaleRole, type SalesSummary } from '../../api/sales';
 import { SaleDetailsModal } from './SaleDetails';
 import { Bar, Card, CardHead, EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHeader, Pagination, SearchInput, Segmented, SipId, Stat, Tabs, toast, useDebounced } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
@@ -11,12 +11,12 @@ import { date, money, month as monthText, todayISO } from '../../lib/format';
 import { PersonPicker } from '../payroll/shared';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 
-type Tab = 'people' | 'sales';
+type Tab = 'closer' | 'fronter' | 'sales';
 
 export function Sales() {
   const { can } = useAuth();
   const [ym, setYm] = useState(currentMonth());
-  const [tab, setTab] = useState<Tab>('people');
+  const [tab, setTab] = useState<Tab>('closer');
   const [recording, setRecording] = useState(false);
   const summary = useQuery({ queryKey: ['sales', 'summary', ym], queryFn: () => salesApi.summary(ym) });
   const manage = can('sales.manage');
@@ -58,7 +58,7 @@ export function Sales() {
 }
 
 function SummaryView({ s, tab, setTab, manage }: { s: SalesSummary; tab: Tab; setTab: (t: Tab) => void; manage: boolean }) {
-  const noPlan = s.plan.closer.slabs.length === 0 && s.plan.fronter.slabs.length === 0;
+  const noPlan = s.plan.closer.slabs.length === 0 && s.plan.fronter.slabs.length === 0 && !(s.plan.structures ?? []).some((x) => x.slabs.length > 0);
   return (
     <>
       {s.closed && (
@@ -90,13 +90,14 @@ function SummaryView({ s, tab, setTab, manage }: { s: SalesSummary; tab: Tab; se
       <div className="mt-8">
         <Tabs
           tabs={[
-            { value: 'people', label: 'By person', count: s.people.length },
-            { value: 'sales', label: 'Sales' },
+            { value: 'closer', label: 'Closers', count: s.people.filter((p) => p.closer > 0).length },
+            { value: 'fronter', label: 'Fronters', count: s.people.filter((p) => p.fronter > 0).length },
+            { value: 'sales', label: 'All sales' },
           ]}
           value={tab}
           onChange={setTab}
         />
-        {tab === 'people' ? <PeopleTable s={s} /> : <SalesList month={s.month} manage={manage && !s.closed} />}
+        {tab === 'sales' ? <SalesList month={s.month} manage={manage && !s.closed} /> : <PeopleTable key={tab} s={s} role={tab} />}
       </div>
     </>
   );
@@ -177,9 +178,23 @@ function nextText(n: number | null, hasSlabs: boolean) {
   return n === null ? 'Top slab' : `${n} to next slab`;
 }
 
-function PeopleTable({ s }: { s: SalesSummary }) {
-  if (s.people.length === 0) return <EmptyState illustration="sales.empty" title="No sales recorded this month" hint="Sales come from VICIdial every hour, or are recorded here by hand" />;
-  const showFronter = s.totals.fronter > 0 || s.plan.fronter.slabs.length > 0;
+/** The people credited in one role this month, with the slab structure each is on and what the role has earned them. */
+function PeopleTable({ s, role }: { s: SalesSummary; role: SaleRole }) {
+  const people = s.people.filter((p) => p[role] > 0).sort((a, b) => b[role] - a[role] || a.name.localeCompare(b.name));
+  if (people.length === 0) {
+    return role === 'closer' ? (
+      <EmptyState illustration="sales.empty" title="No sales closed this month" hint="Sales come from VICIdial every hour, or are recorded here by hand" />
+    ) : (
+      <EmptyState title="No fronter credits this month" hint="A fronter is credited when a call they transferred becomes a sale" />
+    );
+  }
+  const structures = s.plan.structures ?? [];
+  // whether "to next slab" means anything for the slabs this person is paid by
+  const counting = (name: string | null) => {
+    const plan = (name && structures.find((x) => x.role === role && x.name === name)) || s.plan[role];
+    return plan.slabs.length > 0 && plan.mode !== 'daily';
+  };
+  const total = people.reduce((n, p) => n + p[`${role}Incentive`], 0);
   return (
     <div className="card overflow-hidden">
       <div className="overflow-x-auto">
@@ -188,31 +203,45 @@ function PeopleTable({ s }: { s: SalesSummary }) {
             <tr>
               <th className="th">Person</th>
               <th className="th">Department</th>
-              <th className="th text-right">Closed</th>
-              {showFronter && <th className="th text-right">Fronted</th>}
+              <th className="th text-right">{role === 'closer' ? 'Closed' : 'Fronted'}</th>
+              <th className="th">Slab structure</th>
               <th className="th">Next slab</th>
-              <th className="th text-right">Incentive, PKR</th>
+              <th className="th text-right">{role === 'closer' ? 'Closer' : 'Fronter'} incentive, PKR</th>
             </tr>
           </thead>
           <tbody>
-            {s.people.map((p) => (
-              <tr key={p.sipId}>
-                <td className="td">
-                  <div className="flex items-center gap-2">
-                    <Link to={`/employees/${p.sipId}`} className="font-medium hover:underline">
-                      {p.name}
-                    </Link>
-                    <SipId id={p.sipId} />
-                  </div>
-                </td>
-                <td className="td text-ink-2">{p.department ?? ''}</td>
-                <td className="td num text-right">{p.closer}</td>
-                {showFronter && <td className="td num text-right text-ink-2">{p.fronter}</td>}
-                <td className="td text-xs text-ink-3">{p.closer > 0 ? nextText(p.closerToNext, s.plan.closer.slabs.length > 0 && s.plan.closer.mode !== 'daily') : p.fronter > 0 ? nextText(p.fronterToNext, s.plan.fronter.slabs.length > 0 && s.plan.fronter.mode !== 'daily') : ''}</td>
-                <td className="td num text-right font-medium">{money(p.incentive)}</td>
-              </tr>
-            ))}
+            {people.map((p) => {
+              const structure = p[`${role}Structure`];
+              return (
+                <tr key={p.sipId}>
+                  <td className="td">
+                    <div className="flex items-center gap-2">
+                      <Link to={`/employees/${p.sipId}`} className="font-medium hover:underline">
+                        {p.name}
+                      </Link>
+                      <SipId id={p.sipId} />
+                    </div>
+                  </td>
+                  <td className="td text-ink-2">{p.department ?? ''}</td>
+                  <td className="td num text-right">{p[role]}</td>
+                  <td className={`td ${structure ? '' : 'text-ink-3'}`}>{structure ?? 'Standard'}</td>
+                  <td className="td text-xs text-ink-3">{nextText(p[`${role}ToNext`], counting(structure))}</td>
+                  <td className="td num text-right font-medium">{money(p[`${role}Incentive`])}</td>
+                </tr>
+              );
+            })}
           </tbody>
+          <tfoot>
+            <tr>
+              <td className="td text-ink-2" colSpan={2}>
+                {people.length} {role === 'closer' ? 'closer' : 'fronter'}
+                {people.length === 1 ? '' : 's'}
+              </td>
+              <td className="td num text-right">{people.reduce((n, p) => n + p[role], 0)}</td>
+              <td className="td" colSpan={2} />
+              <td className="td num text-right font-medium">{money(total)}</td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>

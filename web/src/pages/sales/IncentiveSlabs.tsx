@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
-import { salesApi, type IncentivePlan, type Plan, type SaleRole } from '../../api/sales';
-import { Card, CardHead, ErrorState, FormError, ICON, Loading, PageHeader, Segmented, toast } from '../../components/ui';
+import { salesApi, type IncentivePlan, type Plan, type SaleRole, type Structure } from '../../api/sales';
+import { Card, CardHead, ErrorState, FormError, ICON, Loading, PageHeader, Segmented, SipId, Tabs, toast } from '../../components/ui';
 import { money } from '../../lib/format';
-import { RewardRules } from './RewardRules';
+import { PersonPicker } from '../payroll/shared';
 
 /** Same rules as server/src/services/incentives.ts */
 function incentive(sales: number, plan: Plan): number {
@@ -21,20 +21,35 @@ function incentive(sales: number, plan: Plan): number {
   return total;
 }
 
-const ROLE_TEXT: Record<SaleRole, { title: string; meta: string }> = {
-  closer: { title: 'Closers', meta: 'Paid per sale the person closed' },
-  fronter: { title: 'Fronters', meta: 'Paid per transfer that became a sale' },
+const ROLE_TEXT: Record<SaleRole, { title: string; people: string; meta: string }> = {
+  closer: { title: 'Closers', people: 'closers', meta: 'Paid per sale the person closed' },
+  fronter: { title: 'Fronters', people: 'fronters', meta: 'Paid per transfer that became a sale' },
 };
+
+const newStructure = (role: SaleRole): Structure => ({
+  id: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+  name: '',
+  role,
+  mode: 'reached',
+  slabs: [],
+  sipIds: [],
+});
+
+/** What is sent to the server: the names are only for showing. */
+const toSave = (p: IncentivePlan): IncentivePlan => ({ closer: p.closer, fronter: p.fronter, structures: p.structures ?? [], includeInPayroll: p.includeInPayroll });
 
 export function IncentiveSlabs() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['sales', 'plan'], queryFn: salesApi.plan });
   const [plan, setPlan] = useState<IncentivePlan | null>(null);
+  const [role, setRole] = useState<SaleRole>('closer');
+  // names of people picked on this page, beside the ones the server gave
+  const [picked, setPicked] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (q.data) setPlan(structuredClone(q.data));
+    if (q.data) setPlan(structuredClone({ ...q.data, structures: q.data.structures ?? [] }));
   }, [q.data]);
   const save = useMutation({
-    mutationFn: () => salesApi.savePlan(plan!),
+    mutationFn: () => salesApi.savePlan(toSave(plan!)),
     onSuccess: (p) => {
       qc.setQueryData(['sales', 'plan'], p);
       void qc.invalidateQueries({ queryKey: ['sales'] });
@@ -45,9 +60,16 @@ export function IncentiveSlabs() {
   if (q.isLoading || (!plan && !q.error)) return <Loading />;
   if (q.error) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />;
   const p = plan!;
-  const set = (role: SaleRole, next: Plan) => setPlan({ ...p, [role]: next });
-  const dirty = JSON.stringify(p) !== JSON.stringify(q.data);
-  const dupes = (['closer', 'fronter'] as const).some((r) => new Set(p[r].slabs.map((s) => s.from)).size !== p[r].slabs.length);
+  const structures = p.structures ?? [];
+  const names = { ...(q.data?.names ?? {}), ...picked };
+  const setStructure = (id: string, next: Structure) => setPlan({ ...p, structures: structures.map((s) => (s.id === id ? next : s)) });
+  const dirty = JSON.stringify(toSave(p)) !== JSON.stringify(toSave({ ...q.data!, structures: q.data!.structures ?? [] }));
+  const dupes = [p.closer, p.fronter, ...structures].some((x) => new Set(x.slabs.map((s) => s.from)).size !== x.slabs.length);
+  const unnamed = structures.some((s) => !s.name.trim());
+  const mine = structures.filter((s) => s.role === role);
+  // a person is on one structure per role: who is taken, and by which
+  const takenBy = new Map<string, string>();
+  for (const s of mine) for (const id of s.sipIds) takenBy.set(id, s.id);
 
   return (
     <div>
@@ -56,16 +78,87 @@ export function IncentiveSlabs() {
         title="Incentive slabs"
         subtitle="What each confirmed sale earns in a month. Payroll uses these rates when it computes a draft run"
         actions={
-          <button className="btn-primary" disabled={!dirty || dupes || save.isPending} onClick={() => save.mutate()}>
+          <button className="btn-primary" disabled={!dirty || dupes || unnamed || save.isPending} onClick={() => save.mutate()}>
             Save slabs
           </button>
         }
       />
+      <Tabs
+        tabs={(['closer', 'fronter'] as const).map((r) => ({ value: r, label: ROLE_TEXT[r].title, count: structures.filter((s) => s.role === r).length + 1 }))}
+        value={role}
+        onChange={setRole}
+      />
       <div className="grid gap-4 xl:grid-cols-2">
-        {(['closer', 'fronter'] as const).map((role) => (
-          <PlanCard key={role} role={role} plan={p[role]} onChange={(next) => set(role, next)} />
+        <PlanCard
+          key={role}
+          title="Standard slabs"
+          meta={mine.length ? `For every ${role} who is on no structure of their own. ${ROLE_TEXT[role].meta}` : `For all ${ROLE_TEXT[role].people}. ${ROLE_TEXT[role].meta}`}
+          people={ROLE_TEXT[role].people}
+          plan={p[role]}
+          onChange={(next) => setPlan({ ...p, [role]: next })}
+        />
+        {mine.map((s) => (
+          <PlanCard
+            key={s.id}
+            title={
+              <input
+                className="input h-8 w-56"
+                placeholder="Name of the structure"
+                aria-label="Name of the structure"
+                maxLength={60}
+                value={s.name}
+                onChange={(e) => setStructure(s.id, { ...s, name: e.target.value })}
+              />
+            }
+            meta={s.sipIds.length ? `${s.sipIds.length} ${s.sipIds.length === 1 ? 'person is' : 'people are'} paid by these slabs` : 'Nobody is on it yet, so it pays nobody'}
+            people="its people"
+            plan={s}
+            onChange={(next) => setStructure(s.id, { ...s, ...next })}
+            onRemove={() => setPlan({ ...p, structures: structures.filter((x) => x.id !== s.id) })}
+          >
+            <div className="mt-5 border-t border-line pt-4">
+              <p className="mb-2 text-sm">People on this structure</p>
+              <PersonPicker
+                value={null}
+                onChange={(person) => {
+                  if (!person || s.sipIds.includes(person.sipId)) return;
+                  const other = mine.find((x) => x.id === takenBy.get(person.sipId));
+                  setPicked((n) => ({ ...n, [person.sipId]: person.name }));
+                  // moving a person takes them off the structure they were on
+                  setPlan({
+                    ...p,
+                    structures: structures.map((x) =>
+                      x.id === s.id ? { ...x, sipIds: [...x.sipIds, person.sipId] } : other && x.id === other.id ? { ...x, sipIds: x.sipIds.filter((id) => id !== person.sipId) } : x,
+                    ),
+                  });
+                  if (other) toast(`${person.name} moved here from ${other.name.trim() || 'another structure'}`);
+                }}
+              />
+              {s.sipIds.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-2">
+                  {s.sipIds.map((id) => (
+                    <li key={id} className="flex items-center gap-1.5 rounded-lg border border-line py-1 pl-2.5 pr-1.5 text-sm">
+                      <span className="truncate">{names[id] ?? ''}</span>
+                      <SipId id={id} />
+                      <button className="text-ink-3 hover:text-ink" aria-label={`Take ${names[id] ?? id} off this structure`} onClick={() => setStructure(s.id, { ...s, sipIds: s.sipIds.filter((x) => x !== id) })}>
+                        <X size={13} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </PlanCard>
         ))}
       </div>
+      <button
+        className="btn-secondary mt-4"
+        disabled={structures.length >= 40}
+        onClick={() => setPlan({ ...p, structures: [...structures, newStructure(role)] })}
+      >
+        <Plus {...ICON} className="text-ink-3" /> New {role} structure
+      </button>
+      <p className="mt-2 text-xs text-ink-3">A structure is your own set of slabs for the people you put on it. Everyone else stays on the standard slabs</p>
       <Card className="mt-4 p-5">
         <label className="flex items-start gap-3">
           <input type="checkbox" className="mt-0.5" checked={p.includeInPayroll} onChange={(e) => setPlan({ ...p, includeInPayroll: e.target.checked })} />
@@ -78,13 +171,30 @@ export function IncentiveSlabs() {
         </label>
       </Card>
       {dupes && <FormError message="Two slabs start at the same number of sales" />}
+      {unnamed && <FormError message="Every structure needs a name" />}
       <FormError message={save.error?.message} />
-      <RewardRules />
     </div>
   );
 }
 
-function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChange: (p: Plan) => void }) {
+function PlanCard({
+  title,
+  meta,
+  people,
+  plan,
+  onChange,
+  onRemove,
+  children,
+}: {
+  title: ReactNode;
+  meta: string;
+  /** who earns nothing when there are no slabs, in words */
+  people: string;
+  plan: Plan;
+  onChange: (p: Plan) => void;
+  onRemove?: () => void;
+  children?: ReactNode;
+}) {
   const [tryN, setTryN] = useState('12');
   const slabs = plan.slabs;
   const setSlab = (i: number, key: 'from' | 'rate', v: string) => {
@@ -102,9 +212,10 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
   return (
     <Card>
       <CardHead
-        title={ROLE_TEXT[role].title}
-        meta={ROLE_TEXT[role].meta}
+        title={title}
+        meta={meta}
         actions={
+          <div className="flex items-center gap-1">
           <Segmented
             options={[
               { value: 'reached', label: 'Slab reached' },
@@ -114,6 +225,12 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
             value={plan.mode}
             onChange={(mode) => onChange({ ...plan, mode })}
           />
+          {onRemove && (
+            <button className="btn-ghost btn-sm" aria-label="Remove this structure" title="Remove this structure" onClick={onRemove}>
+              <X {...ICON} />
+            </button>
+          )}
+          </div>
         }
       />
       <div className="px-5 pb-5">
@@ -125,7 +242,7 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
               : 'Each sale is paid at the rate of the slab it falls in. Sales below the first slab earn nothing.'}
         </p>
         {slabs.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No slabs, so {role === 'closer' ? 'closers' : 'fronters'} earn no incentive</p>
+          <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No slabs, so {people} earn no incentive</p>
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -170,6 +287,7 @@ function PlanCard({ role, plan, onChange }: { role: SaleRole; plan: Plan; onChan
             </p>
           )}
         </div>
+        {children}
       </div>
     </Card>
   );

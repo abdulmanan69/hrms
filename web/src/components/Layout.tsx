@@ -38,6 +38,7 @@ import {
   Users,
   UsersRound,
   X,
+  Gift,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth, type Permission } from '../lib/auth';
@@ -90,7 +91,10 @@ const NAV: { group: string; items: NavItem[] }[] = [
   },
   {
     group: 'Sales',
-    items: [{ to: '/sales', label: 'Sales and incentives', icon: <TrendingUp {...ICON} />, perms: ['sales.view', 'sales.manage', 'team.view'] }],
+    items: [
+      { to: '/sales', label: 'Sales and incentives', icon: <TrendingUp {...ICON} />, perms: ['sales.view', 'sales.manage', 'team.view'] },
+      { to: '/perks', label: 'Perks', icon: <Gift {...ICON} />, perms: ['sales.manage'] },
+    ],
   },
   {
     group: 'Leave',

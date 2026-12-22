@@ -11,9 +11,20 @@ export interface Plan {
   mode: 'reached' | 'stepped' | 'daily';
   slabs: Slab[];
 }
+/** A slab structure HR made for some people of one role: they are paid by its slabs in place of the role's own. */
+export interface Structure extends Plan {
+  id: string;
+  name: string;
+  role: SaleRole;
+  sipIds: string[];
+}
 export interface IncentivePlan {
+  /** the slabs of everyone who is on no structure */
   closer: Plan;
   fronter: Plan;
+  structures?: Structure[];
+  /** names of the people on the structures, by SIP ID (for people who run sales) */
+  names?: Record<string, string>;
   includeInPayroll: boolean;
 }
 
@@ -67,6 +78,9 @@ export interface SalesPerson {
   incentive: number;
   closerToNext: number | null;
   fronterToNext: number | null;
+  /** the slab structure the person is on for each role; null = the role's own slabs */
+  closerStructure: string | null;
+  fronterStructure: string | null;
 }
 
 export interface SalesSummary {
@@ -116,6 +130,8 @@ export interface PersonMonth {
   counts: { closer: number; fronter: number };
   incentive: { closer: IncentiveResult; fronter: IncentiveResult; total: number };
   plan: IncentivePlan;
+  /** the slab structure the person is on for each role; null = the role's own slabs */
+  structure?: { closer: string | null; fronter: string | null };
   sales: Sale[];
 }
 

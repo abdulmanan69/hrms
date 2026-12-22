@@ -7,7 +7,7 @@ import type { DbOrTx } from '../db/client.js';
 import { payrollRuns, sales } from '../db/schema.js';
 import { monthBounds } from '../lib/dates.js';
 import { computeRewards, countedSales, type PersonRewards, type RewardSale, type RoleCounts } from './clientRewards.js';
-import { computeIncentive, ROLE_COMPONENT, SALE_ROLES, type IncentiveResult, type SaleRole } from './incentives.js';
+import { computeIncentive, planFor, ROLE_COMPONENT, SALE_ROLES, type IncentiveResult, type SaleRole } from './incentives.js';
 import { getSetting, type IncentiveSettings } from './settings.js';
 
 export type { RoleCounts } from './clientRewards.js';
@@ -77,12 +77,12 @@ export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]):
   return out;
 }
 
-/** Each person's counted sales, client rewards and cancelled-sale deduction for the payroll of a month. */
+/** Each person's counted sales, client rewards and cancelled-sale deduction for the payroll of a month. `plan` is the whole setting: each person is worked by their own structure. */
 export async function rewardsFor(tx: DbOrTx, month: string, plan: IncentiveSettings, sipIds?: string[]): Promise<Map<string, PersonRewards>> {
   const settings = await getSetting(tx, 'saleRewards');
   const out = new Map<string, PersonRewards>();
   for (const [sipId, list] of await rewardSales(tx, monthsBack(month, LOOKBACK_MONTHS), month, sipIds)) {
-    out.set(sipId, computeRewards(month, list, plan, settings));
+    out.set(sipId, computeRewards(month, list, planFor(plan, sipId), settings));
   }
   return out;
 }

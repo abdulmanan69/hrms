@@ -46,6 +46,7 @@ import { MyLeave } from './pages/leave/MyLeave';
 // Sales
 import { Sales } from './pages/sales/Sales';
 import { IncentiveSlabs } from './pages/sales/IncentiveSlabs';
+import { Perks } from './pages/sales/RewardRules';
 import { MySales } from './pages/sales/MySales';
 // Attendance
 import { Attendance } from './pages/attendance/Attendance';
@@ -140,6 +141,7 @@ export function App() {
 
         <Route path="/sales" element={P(['sales.view', 'sales.manage', 'team.view'], <Sales />)} />
         <Route path="/sales/incentives" element={P(['sales.manage'], <IncentiveSlabs />)} />
+        <Route path="/perks" element={P(['sales.manage'], <Perks />)} />
         <Route path="/attendance" element={P(['attendance.view', 'attendance.manage', 'team.view'], <Attendance />)} />
 
         <Route path="/admin/users" element={P(['users.manage'], <Users />)} />

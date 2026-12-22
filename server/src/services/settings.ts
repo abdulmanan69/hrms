@@ -112,9 +112,24 @@ export interface IncentivePlan {
   slabs: IncentiveSlab[];
 }
 
+/**
+ * A slab structure HR made for some people of one role: the people named in
+ * it are paid by its slabs in place of the role's own.
+ */
+export interface IncentiveStructure extends IncentivePlan {
+  id: string;
+  name: string;
+  role: 'closer' | 'fronter';
+  /** SIP IDs of the people on this structure */
+  sipIds: string[];
+}
+
 export interface IncentiveSettings {
+  /** the slabs of everyone who is on no structure */
   closer: IncentivePlan;
   fronter: IncentivePlan;
+  /** HR's own structures; a person is on at most one per role */
+  structures?: IncentiveStructure[];
   /** add the incentive to payslips (section B) automatically */
   includeInPayroll: boolean;
 }

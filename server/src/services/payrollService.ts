@@ -26,6 +26,7 @@ import { unpaidDaysByMonth } from './leaveUnpaid.js';
 import { fullName, userIdForSip, userIdsWithPermission } from './people.js';
 import { getSetting, type IncentiveSettings, type LeaveSettings, type PayrollSettings } from './settings.js';
 import { incentiveAdditions, incentiveOf, rewardsFor } from './sales.js';
+import { planFor } from './incentives.js';
 import { CANCELLED_COMPONENT, type PersonRewards, type RewardDetail } from './clientRewards.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -367,12 +368,12 @@ export async function computeAndSave(
     holidays: ctx.leave.holidays,
     loan,
     manualLines: manual.map((l) => ({ section: l.section as 'B' | 'C', component: l.component, amount: l.amount })),
-    autoAdditions: incentiveAdditions(counts, ctx.incentives, rewards),
+    autoAdditions: incentiveAdditions(counts, planFor(ctx.incentives, sipId), rewards),
     autoDeductions: pays && rewards && rewards.deduction > 0 ? [{ component: CANCELLED_COMPONENT, amount: rewards.deduction }] : [],
     attendance: att,
     taxYear,
   });
-  const earned = incentiveOf(counts, ctx.incentives);
+  const earned = incentiveOf(counts, planFor(ctx.incentives, sipId));
   const loanTaken = result.lines.filter((l) => l.section === 'C' && l.component === 'Loan / advance').reduce((n, l) => n + l.amount, 0);
   const loanInfo: LoanOnPayslip | null =
     loan.balance > 0 || loanTaken > 0
