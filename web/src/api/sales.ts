@@ -58,6 +58,8 @@ export interface RewardRule {
   discountCountTiers?: DiscountCountTier[];
   /** % of the incentive a sale earned, paid again when its first monthly payment is received */
   firstPaymentPct?: number;
+  /** once a month: `sales` or more sales each with a down payment of `from` or more pay `amount` */
+  dpCountTiers?: Array<{ sales: number; from: number; amount: number }>;
 }
 export interface DiscountCountTier {
   sales: number;

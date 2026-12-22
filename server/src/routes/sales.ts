@@ -83,6 +83,10 @@ const rewardSchema = z.object({
           .max(20)
           .default([]),
         firstPaymentPct: z.number().min(0).max(1000).default(0),
+        dpCountTiers: z
+          .array(z.object({ sales: z.number().int().min(1).max(100_000), from: z.number().min(0).max(1_000_000_000), amount: pkrAmount }))
+          .max(20)
+          .default([]),
       }),
     )
     .max(200)

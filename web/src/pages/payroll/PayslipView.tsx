@@ -260,6 +260,7 @@ const REWARD_LABEL = {
   gross: 'Gross sales reward',
   discount: 'Discount reward',
   discountCount: 'Discount reward',
+  dpCount: 'Down payment reward',
   daily: 'Daily sales perk',
   firstPayment: 'First payment perk',
   award: 'Perk award',

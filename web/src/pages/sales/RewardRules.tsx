@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
-import { currentMonth, salesApi, type AwardType, type DiscountCountTier, type DiscountTier, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
+import { currentMonth, salesApi, type AwardType, type DiscountTier, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
 import { money } from '../../lib/format';
 import { Card, CardHead, ErrorState, Field, FormError, ICON, Loading, PageHeader, Segmented, SipId, toast } from '../../components/ui';
 import { PersonPicker } from '../payroll/shared';
@@ -24,6 +24,7 @@ const newRule = (): RewardRule => ({
   dailyTiers: [],
   discountCountTiers: [],
   firstPaymentPct: 0,
+  dpCountTiers: [],
 });
 
 const newAward = (): AwardType => ({ id: `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: '', amounts: [0], minSales: null, every: 'month' });
@@ -277,7 +278,13 @@ function RuleForm({ rule: r, clients, onChange }: { rule: RewardRule; clients: s
       <div>
         <p className="mb-3 text-xs font-medium text-ink-3">Discount</p>
         <DiscountTiers rows={r.discountTiers} onChange={(t) => set('discountTiers', t)} />
-        <DiscountCountTiers rows={r.discountCountTiers ?? []} onChange={(t) => set('discountCountTiers', t)} />
+        <CountTiers
+          title="Discount reward by number of sales"
+          hint="Paid once for the month: enough sales, each within the discount limit. When several steps are met, the one that pays most is paid"
+          middle="sales or more, each with a discount up to"
+          rows={(r.discountCountTiers ?? []).map((t) => ({ sales: t.sales, value: t.upTo, amount: t.amount }))}
+          onChange={(t) => set('discountCountTiers', t.map((x) => ({ sales: x.sales, upTo: x.value, amount: x.amount })))}
+        />
         <div className="mt-3">
           <Segmented
             options={[
@@ -291,16 +298,28 @@ function RuleForm({ rule: r, clients, onChange }: { rule: RewardRule; clients: s
       </div>
 
       <div>
-        <p className="mb-3 text-xs font-medium text-ink-3">Last month and earlier</p>
-        <Tiers
-          title="Down payment % reward"
-          hint="Per sale, by its down payment as a % of the sale value. Paid in the month the first monthly payment is received"
-          first="From DP %"
-          rows={r.dpPctTiers}
-          onChange={(t) => set('dpPctTiers', t)}
+        <p className="mb-3 text-xs font-medium text-ink-3">Down payment</p>
+        <CountTiers
+          title="Down payment reward by number of sales"
+          hint="A sale counts when the down payment charged on it is the amount or more: with 150, a sale charged 150 or more counts. Paid once for this month's sales; when several steps are met, the one that pays most is paid"
+          middle="sales or more, each with a down payment of at least"
+          rows={(r.dpCountTiers ?? []).map((t) => ({ sales: t.sales, value: t.from, amount: t.amount }))}
+          onChange={(t) => set('dpCountTiers', t.map((x) => ({ sales: x.sales, from: x.value, amount: x.amount })))}
         />
+        {/* the older reward by DP as a % of the sale value: shown only on a rule that still uses it */}
+        {r.dpPctTiers.length > 0 && (
+          <Tiers
+            className="mt-4"
+            title="Down payment % reward"
+            hint="Per sale, by its down payment as a % of the sale value. Paid in the month the first monthly payment is received"
+            first="From DP %"
+            rows={r.dpPctTiers}
+            onChange={(t) => set('dpPctTiers', t)}
+          />
+        )}
+        <p className="mb-3 mt-6 text-xs font-medium text-ink-3">Last month and earlier</p>
         <Tiers
-          className="mt-4"
+          className="mt-0"
           title="Down payment target reward"
           hint="By the total down payment of last month's sales. The highest step reached pays"
           first="From total DP"
@@ -344,18 +363,24 @@ function Tiers({ title, hint, first, rows, onChange, className = '' }: { title: 
   );
 }
 
-/** N sales within a discount limit pay one amount for the month. */
-function DiscountCountTiers({ rows, onChange }: { rows: DiscountCountTier[]; onChange: (t: DiscountCountTier[]) => void }) {
-  const put = (i: number, patch: Partial<DiscountCountTier>) => onChange(rows.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+interface CountRow {
+  sales: number;
+  value: number;
+  amount: number;
+}
+
+/** Steps of "N sales or more, each within a limit, pay one amount for the month". */
+function CountTiers({ title, hint, middle, rows, onChange }: { title: string; hint: string; middle: string; rows: CountRow[]; onChange: (t: CountRow[]) => void }) {
+  const put = (i: number, patch: Partial<CountRow>) => onChange(rows.map((x, k) => (k === i ? { ...x, ...patch } : x)));
   return (
     <div className="mt-4">
-      <p className="text-sm">Discount reward by number of sales</p>
-      <p className="mb-2 text-xs text-ink-3">Paid once for the month: enough sales, each within the discount limit. When several steps are met, the one that pays most is paid</p>
+      <p className="text-sm">{title}</p>
+      <p className="mb-2 text-xs text-ink-3">{hint}</p>
       {rows.map((t, i) => (
         <div key={i} className="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
           <Num label="Number of sales" className="w-20" value={t.sales} onChange={(v) => put(i, { sales: Math.max(1, Math.round(v ?? 1)) })} />
-          sales or more, each with a discount up to
-          <Num label="Discount up to" value={t.upTo} onChange={(v) => put(i, { upTo: v ?? 0 })} />
+          {middle}
+          <Num label="Limit" value={t.value} onChange={(v) => put(i, { value: v ?? 0 })} />
           pay PKR
           <Num label="Amount" value={t.amount} onChange={(v) => put(i, { amount: Math.round(v ?? 0) })} />
           <button className="btn-ghost btn-sm" aria-label="Remove step" onClick={() => onChange(rows.filter((_, k) => k !== i))}>
@@ -363,7 +388,7 @@ function DiscountCountTiers({ rows, onChange }: { rows: DiscountCountTier[]; onC
           </button>
         </div>
       ))}
-      <button className="btn-secondary btn-sm" disabled={rows.length >= 20} onClick={() => onChange([...rows, { sales: 5, upTo: 0, amount: 0 }])}>
+      <button className="btn-secondary btn-sm" disabled={rows.length >= 20} onClick={() => onChange([...rows, { sales: 5, value: 0, amount: 0 }])}>
         <Plus {...ICON} className="text-ink-3" /> Add step
       </button>
     </div>

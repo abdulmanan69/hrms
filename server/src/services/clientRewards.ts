@@ -17,6 +17,8 @@
  *                pays it on this month's sales)
  *     daily      an amount for each day by the sales made that day
  *     discountCount  an amount once, for enough sales within a discount limit
+ *     dpCount    an amount once, for enough sales whose down payment
+ *                reached an amount (a sale charged 150 or more counts)
  *
  *   earlier sales
  *     discount   the same, on last month's sales (when the rule says so)
@@ -36,7 +38,7 @@
  */
 import { monthBounds, monthOf } from '../lib/dates.js';
 import { computeIncentive, SALE_ROLES, type SaleRole } from './incentives.js';
-import type { DiscountCountTier, DiscountTier, IncentiveSettings, RewardRule, RewardSettings, RewardTier } from './settings.js';
+import type { DiscountCountTier, DiscountTier, DpCountTier, IncentiveSettings, RewardRule, RewardSettings, RewardTier } from './settings.js';
 
 /** Sales in the month per role; `days` holds the count of each day that had sales (for plans that pay per day). */
 export type RoleCounts = Record<SaleRole, number> & { days?: Record<SaleRole, number[]> };
@@ -56,7 +58,7 @@ export interface RewardSale {
   firstPaymentOn: string | null;
 }
 
-export type RewardKind = 'percent' | 'gross' | 'discount' | 'discountCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'cancelled';
+export type RewardKind = 'percent' | 'gross' | 'discount' | 'discountCount' | 'dpCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'cancelled';
 
 /** A prize given to a person for a month, as payroll sees it. */
 export interface GivenAward {
@@ -95,6 +97,7 @@ export const REWARD_COMPONENT: Record<Exclude<RewardKind, 'cancelled'>, string> 
   gross: 'Gross sales reward',
   discount: 'Discount reward',
   discountCount: 'Discount reward',
+  dpCount: 'Down payment reward',
   daily: 'Daily sales perk',
   firstPayment: 'First payment perk',
   award: 'Perk award',
@@ -155,6 +158,13 @@ export function discountAmount(tiers: DiscountTier[], discount: number): number 
 export function discountCountAmount(tiers: DiscountCountTier[], discounts: number[]): number {
   let best = 0;
   for (const t of tiers) if (t.sales >= 1 && discounts.filter((d) => d <= t.upTo).length >= t.sales) best = Math.max(best, t.amount);
+  return best;
+}
+
+/** The step that pays most among those met: a step is met when enough sales have a down payment of its amount or more. */
+export function dpCountStep(tiers: DpCountTier[], downPayments: number[]): DpCountTier | null {
+  let best: DpCountTier | null = null;
+  for (const t of tiers) if (t.sales >= 1 && downPayments.filter((d) => d >= t.from).length >= t.sales && (!best || t.amount > best.amount)) best = t;
   return best;
 }
 
@@ -232,6 +242,10 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
         const met = (rule.discountCountTiers ?? []).filter((t) => t.amount === countPay && within.filter((d) => d <= t.upTo).length >= t.sales)[0];
         add('discountCount', rule, role, `${s(within.filter((d) => d <= met.upTo).length, 'sale')} of ${rule.discountOn === 'current' ? 'this' : 'last'} month with a discount of ${met.upTo} or less (needs ${met.sales})`, countPay);
       }
+
+      const dps = curCounted.filter((x) => x.downPayment != null).map((x) => x.downPayment!);
+      const dpStep = dpCountStep(rule.dpCountTiers ?? [], dps);
+      if (dpStep) add('dpCount', rule, role, `${s(dps.filter((d) => d >= dpStep.from).length, 'sale')} with a down payment of ${dpStep.from} or more (needs ${dpStep.sales})`, dpStep.amount);
 
       if (rule.dailyTiers?.length) {
         const perDay = new Map<string, number>();

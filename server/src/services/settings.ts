@@ -181,6 +181,15 @@ export interface RewardRule {
   discountCountTiers?: DiscountCountTier[];
   /** % of the incentive a sale earned, paid again in the month its first monthly payment is received; 0 = none */
   firstPaymentPct?: number;
+  /** once a month: `sales` or more sales each with a down payment of `from` or more pay `amount` */
+  dpCountTiers?: DpCountTier[];
+}
+
+/** `sales` or more sales, each with a down payment of `from` or more, earn `amount` (PKR) for the month. */
+export interface DpCountTier {
+  sales: number;
+  from: number;
+  amount: number;
 }
 
 /** `sales` or more sales, each with a discount of `upTo` or less, earn `amount` (PKR) for the month. */

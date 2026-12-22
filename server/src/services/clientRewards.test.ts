@@ -202,3 +202,17 @@ describe('more perks', () => {
     expect(computeRewards('2026-12', [], flat, { rules: [] }, [{ ...award, minSales: null }]).additions).toEqual([{ component: 'Perk award', amount: 15000 }]);
   });
 });
+
+describe('down payment by number of sales', () => {
+  const base = { id: 'p', name: 'Perk', enabled: true, client: '', role: 'all' as const, sipIds: [], daysLimit: null, rewardPct: 0, grossTiers: [], discountTiers: [], discountOn: 'current' as const, dpPctTiers: [], dpTargetTiers: [], deductCancelled: true };
+  const flat = { closer: { mode: 'reached' as const, slabs: [] }, fronter: { mode: 'reached' as const, slabs: [] }, includeInPayroll: true };
+  const made = (id: number, downPayment: number | null) => ({ id, sipId: 'W1', role: 'closer' as const, saleDate: '2026-12-03', client: 'Acme', value: null, discount: null, downPayment, cancelledOn: null, firstPaymentOn: null });
+
+  it('counts a sale charged the amount or more, and pays the best step met', () => {
+    const rules = [{ ...base, dpCountTiers: [{ sales: 2, from: 150, amount: 3000 }, { sales: 4, from: 150, amount: 8000 }] }];
+    const sales = [made(1, 150), made(2, 200), made(3, 149), made(4, null)];
+    expect(computeRewards('2026-12', sales, flat, { rules }).additions).toEqual([{ component: 'Down payment reward', amount: 3000 }]);
+    expect(computeRewards('2026-12', sales.slice(0, 1), flat, { rules }).additions).toEqual([]);
+    expect(computeRewards('2026-12', [...sales, made(5, 300), made(6, 150)], flat, { rules }).additions).toEqual([{ component: 'Down payment reward', amount: 8000 }]);
+  });
+});
