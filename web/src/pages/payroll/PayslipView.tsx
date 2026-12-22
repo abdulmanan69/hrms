@@ -206,7 +206,8 @@ function PayslipDocument({ p }: { p: Payslip }) {
               <li key={i} className="flex justify-between gap-4">
                 <span>
                   {REWARD_LABEL[r.kind]}
-                  {r.rule ? `, ${r.rule}` : ''} ({r.role}): {r.basis}
+                  {r.rule ? `, ${r.rule}` : ''}
+                  {r.role ? ` (${r.role})` : ''}: {r.basis}
                 </span>
                 <span className="num whitespace-nowrap">
                   {r.kind === 'cancelled' ? '−' : ''}
@@ -258,6 +259,10 @@ const REWARD_LABEL = {
   percent: 'Client reward',
   gross: 'Gross sales reward',
   discount: 'Discount reward',
+  discountCount: 'Discount reward',
+  daily: 'Daily sales perk',
+  firstPayment: 'First payment perk',
+  award: 'Perk award',
   dpPercent: 'Down payment reward',
   dpTarget: 'Down payment target reward',
   cancelled: 'Cancelled sales',

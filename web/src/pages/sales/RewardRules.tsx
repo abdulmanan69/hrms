@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
-import { salesApi, type DiscountTier, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
+import { currentMonth, salesApi, type AwardType, type DiscountCountTier, type DiscountTier, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
+import { money } from '../../lib/format';
 import { Card, CardHead, ErrorState, Field, FormError, ICON, Loading, PageHeader, Segmented, SipId, toast } from '../../components/ui';
 import { PersonPicker } from '../payroll/shared';
 
@@ -20,7 +21,12 @@ const newRule = (): RewardRule => ({
   dpPctTiers: [],
   dpTargetTiers: [],
   deductCancelled: true,
+  dailyTiers: [],
+  discountCountTiers: [],
+  firstPaymentPct: 0,
 });
+
+const newAward = (): AwardType => ({ id: `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: '', amounts: [0], minSales: null, every: 'month' });
 
 /** A number field that may be empty. */
 function Num({ value, onChange, className = 'w-28', label }: { value: number | null; onChange: (v: number | null) => void; className?: string; label: string }) {
@@ -50,6 +56,7 @@ export function Perks() {
     <div>
       <PageHeader eyebrow="Sales" title="Perks" subtitle="What sales earn on top of the incentive slabs: by client, by role, for named people or for everyone" />
       <RewardRules />
+      <GiveAwards />
     </div>
   );
 }
@@ -68,6 +75,7 @@ function RewardRules() {
     mutationFn: () => salesApi.saveRewards(state!),
     onSuccess: (r) => {
       qc.setQueryData(['sales', 'rewards'], r);
+      void qc.invalidateQueries({ queryKey: ['sales', 'awards'] });
       toast('Perks saved');
     },
   });
@@ -75,9 +83,11 @@ function RewardRules() {
   if (q.isLoading || (!state && !q.error)) return <Loading />;
   if (q.error) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />;
   const rules = state!.rules;
-  const setRule = (id: string, next: RewardRule) => setState({ rules: rules.map((r) => (r.id === id ? next : r)) });
+  const awards = state!.awards ?? [];
+  const setRule = (id: string, next: RewardRule) => setState({ ...state!, rules: rules.map((r) => (r.id === id ? next : r)) });
+  const setAward = (id: string, next: AwardType) => setState({ ...state!, awards: awards.map((a) => (a.id === id ? next : a)) });
   const dirty = JSON.stringify(state) !== JSON.stringify(q.data);
-  const unnamed = rules.some((r) => !r.name.trim());
+  const unnamed = rules.some((r) => !r.name.trim()) || awards.some((a) => !a.name.trim());
 
   return (
     <Card>
@@ -112,7 +122,7 @@ function RewardRules() {
                 <input type="checkbox" checked={r.enabled} onChange={(e) => setRule(r.id, { ...r, enabled: e.target.checked })} />
                 In use
               </label>
-              <button className="btn-ghost btn-sm" aria-label="Remove rule" onClick={() => setState({ rules: rules.filter((x) => x.id !== r.id) })}>
+              <button className="btn-ghost btn-sm" aria-label="Remove rule" onClick={() => setState({ ...state!, rules: rules.filter((x) => x.id !== r.id) })}>
                 <X {...ICON} />
               </button>
             </div>
@@ -124,13 +134,58 @@ function RewardRules() {
           disabled={rules.length >= 200}
           onClick={() => {
             const r = newRule();
-            setState({ rules: [...rules, r] });
+            setState({ ...state!, rules: [...rules, r] });
             setOpen(r.id);
           }}
         >
           <Plus {...ICON} className="text-ink-3" /> Add perk
         </button>
-        {unnamed && <FormError message="Every rule needs a name" />}
+
+        <div className="border-t border-line pt-4">
+          <p className="text-sm">Awards given by hand</p>
+          <p className="mb-3 text-xs text-ink-3">
+            A prize for named winners, like the best calls of the week or the top QA of the month. Set what each place wins here, then give it to people below. With a bench, a winner is paid only
+            when their counted sales of the month reach it
+          </p>
+          {awards.map((a) => (
+            <div key={a.id} className="mb-3 rounded-lg border border-line p-4">
+              <div className="flex flex-wrap items-end gap-3">
+                <Field label="Award">
+                  <input className="input w-56" placeholder="Top QA" value={a.name} maxLength={80} onChange={(e) => setAward(a.id, { ...a, name: e.target.value })} />
+                </Field>
+                <Field label="Given">
+                  <Segmented options={[{ value: 'week', label: 'Every week' }, { value: 'month', label: 'Every month' }]} value={a.every} onChange={(v) => setAward(a.id, { ...a, every: v })} />
+                </Field>
+                <Field label="Bench, sales" hint="Empty = none">
+                  <Num label="Bench" className="w-24" value={a.minSales} onChange={(v) => setAward(a.id, { ...a, minSales: v === null || v < 1 ? null : Math.round(v) })} />
+                </Field>
+                <button className="btn-ghost btn-sm ml-auto" aria-label="Remove award" onClick={() => setState({ ...state!, awards: awards.filter((x) => x.id !== a.id) })}>
+                  <X {...ICON} />
+                </button>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                {a.amounts.map((amt, i) => (
+                  <span key={i} className="flex items-center gap-1.5 text-xs text-ink-3">
+                    Place {i + 1}, PKR
+                    <Num label={`Place ${i + 1} amount`} value={amt} onChange={(v) => setAward(a.id, { ...a, amounts: a.amounts.map((x, k) => (k === i ? Math.round(v ?? 0) : x)) })} />
+                    {a.amounts.length > 1 && i === a.amounts.length - 1 && (
+                      <button className="text-ink-3 hover:text-ink" aria-label="Remove the last place" onClick={() => setAward(a.id, { ...a, amounts: a.amounts.slice(0, -1) })}>
+                        <X size={13} />
+                      </button>
+                    )}
+                  </span>
+                ))}
+                <button className="btn-secondary btn-sm" disabled={a.amounts.length >= 10} onClick={() => setAward(a.id, { ...a, amounts: [...a.amounts, a.amounts[a.amounts.length - 1] ?? 0] })}>
+                  <Plus {...ICON} className="text-ink-3" /> Add place
+                </button>
+              </div>
+            </div>
+          ))}
+          <button className="btn-secondary btn-sm" disabled={awards.length >= 50} onClick={() => setState({ ...state!, awards: [...awards, newAward()] })}>
+            <Plus {...ICON} className="text-ink-3" /> Add award
+          </button>
+        </div>
+        {unnamed && <FormError message="Every rule and every award needs a name" />}
         <FormError message={save.error?.message} />
       </div>
     </Card>
@@ -209,11 +264,20 @@ function RuleForm({ rule: r, clients, onChange }: { rule: RewardRule; clients: s
           rows={r.grossTiers}
           onChange={(t) => set('grossTiers', t)}
         />
+        <Tiers
+          className="mt-4"
+          title="Daily sales perk"
+          hint="For each day, by the sales made that day: 5 sales in a day pay 10,000. The days of the month are added"
+          first="Sales in a day"
+          rows={r.dailyTiers ?? []}
+          onChange={(t) => set('dailyTiers', t)}
+        />
       </div>
 
       <div>
         <p className="mb-3 text-xs font-medium text-ink-3">Discount</p>
         <DiscountTiers rows={r.discountTiers} onChange={(t) => set('discountTiers', t)} />
+        <DiscountCountTiers rows={r.discountCountTiers ?? []} onChange={(t) => set('discountCountTiers', t)} />
         <div className="mt-3">
           <Segmented
             options={[
@@ -277,6 +341,160 @@ function Tiers({ title, hint, first, rows, onChange, className = '' }: { title: 
         <Plus {...ICON} className="text-ink-3" /> Add step
       </button>
     </div>
+  );
+}
+
+/** N sales within a discount limit pay one amount for the month. */
+function DiscountCountTiers({ rows, onChange }: { rows: DiscountCountTier[]; onChange: (t: DiscountCountTier[]) => void }) {
+  const put = (i: number, patch: Partial<DiscountCountTier>) => onChange(rows.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+  return (
+    <div className="mt-4">
+      <p className="text-sm">Discount reward by number of sales</p>
+      <p className="mb-2 text-xs text-ink-3">Paid once for the month: enough sales, each within the discount limit. When several steps are met, the one that pays most is paid</p>
+      {rows.map((t, i) => (
+        <div key={i} className="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+          <Num label="Number of sales" className="w-20" value={t.sales} onChange={(v) => put(i, { sales: Math.max(1, Math.round(v ?? 1)) })} />
+          sales or more, each with a discount up to
+          <Num label="Discount up to" value={t.upTo} onChange={(v) => put(i, { upTo: v ?? 0 })} />
+          pay PKR
+          <Num label="Amount" value={t.amount} onChange={(v) => put(i, { amount: Math.round(v ?? 0) })} />
+          <button className="btn-ghost btn-sm" aria-label="Remove step" onClick={() => onChange(rows.filter((_, k) => k !== i))}>
+            <X {...ICON} />
+          </button>
+        </div>
+      ))}
+      <button className="btn-secondary btn-sm" disabled={rows.length >= 20} onClick={() => onChange([...rows, { sales: 5, upTo: 0, amount: 0 }])}>
+        <Plus {...ICON} className="text-ink-3" /> Add step
+      </button>
+    </div>
+  );
+}
+
+/** Who won which award in a month: HR picks the award, the person and the place. */
+function GiveAwards() {
+  const qc = useQueryClient();
+  const [ym, setYm] = useState(currentMonth());
+  const types = useQuery({ queryKey: ['sales', 'rewards'], queryFn: salesApi.rewards });
+  const given = useQuery({ queryKey: ['sales', 'awards', ym], queryFn: () => salesApi.awards(ym) });
+  const [awardId, setAwardId] = useState('');
+  const [person, setPerson] = useState<{ sipId: string; name: string } | null>(null);
+  const [place, setPlace] = useState(1);
+  const [note, setNote] = useState('');
+  const awards = types.data?.awards ?? [];
+  const type = awards.find((a) => a.id === awardId) ?? null;
+  const done = () => void qc.invalidateQueries({ queryKey: ['sales', 'awards'] });
+  const give = useMutation({
+    mutationFn: () => salesApi.giveAward({ awardId, sipId: person!.sipId, month: ym, place, note: note.trim() || null }),
+    onSuccess: () => {
+      toast(`${type?.name ?? 'Award'} given to ${person!.name}`);
+      setPerson(null);
+      setNote('');
+      done();
+    },
+  });
+  const take = useMutation({ mutationFn: (id: number) => salesApi.takeAward(id), onSuccess: done, onError: (e: Error) => toast(e.message, 'bad') });
+  const closed = given.data?.closed ?? false;
+
+  return (
+    <Card className="mt-4">
+      <CardHead
+        title="Award winners"
+        meta="Who won an award in the month: sent by the QA system, or given here by hand. It is added to that month's payslip when the draft run is computed"
+        actions={<input type="month" className="input w-auto" value={ym} onChange={(e) => e.target.value && setYm(e.target.value)} aria-label="Month" />}
+      />
+      <div className="space-y-4 px-5 pb-5">
+        {awards.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No awards yet. Add one under Awards given by hand above and save</p>
+        ) : closed ? (
+          <p className="text-sm text-ink-3">The payroll of this month is approved, so its awards no longer change</p>
+        ) : (
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Award">
+              <select className="input w-52" value={awardId} onChange={(e) => { setAwardId(e.target.value); setPlace(1); }}>
+                <option value="">Choose an award</option>
+                {awards.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Place">
+              <select className="input w-44" value={place} disabled={!type} onChange={(e) => setPlace(Number(e.target.value))}>
+                {(type?.amounts ?? [0]).map((amt, i) => (
+                  <option key={i} value={i + 1}>
+                    Place {i + 1}{type ? `, PKR ${money(amt)}` : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="w-64">
+              <Field label="Winner">
+                <PersonPicker value={person} onChange={setPerson} />
+              </Field>
+            </div>
+            <Field label={type?.every === 'week' ? 'Which week' : 'Note'} hint="Optional">
+              <input className="input w-40" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+            </Field>
+            <button className="btn-primary" disabled={!type || !person || give.isPending} onClick={() => give.mutate()}>
+              Give award
+            </button>
+          </div>
+        )}
+        <FormError message={give.error?.message} />
+        {given.isLoading ? (
+          <Loading />
+        ) : given.error ? (
+          <ErrorState message={given.error.message} onRetry={() => given.refetch()} />
+        ) : given.data!.data.length === 0 ? (
+          awards.length > 0 && <p className="text-sm text-ink-3">No award given for this month yet</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="th">Award</th>
+                  <th className="th">Winner</th>
+                  <th className="th">Place</th>
+                  <th className="th">Note</th>
+                  <th className="th">Bench</th>
+                  <th className="th text-right">PKR</th>
+                  <th className="th" />
+                </tr>
+              </thead>
+              <tbody>
+                {given.data!.data.map((g) => (
+                  <tr key={g.id}>
+                    <td className="td">{g.award}</td>
+                    <td className="td">
+                      <span className="flex items-center gap-2">
+                        {g.name} <SipId id={g.sipId} />
+                      </span>
+                    </td>
+                    <td className="td num">{g.place}</td>
+                    <td className="td text-ink-2">
+                      {g.note ?? ''}
+                      {g.source && g.source !== 'manual' && <p className="text-xs text-ink-3">Sent by {g.source}</p>}
+                    </td>
+                    <td className={`td text-xs ${g.paid ? 'text-ink-3' : 'text-bad'}`}>
+                      {g.minSales == null ? 'None' : g.paid ? `${g.sold} of ${g.minSales} sales, reached` : `${g.sold} of ${g.minSales} sales: not paid until reached`}
+                    </td>
+                    <td className="td num text-right font-medium">{money(g.amount)}</td>
+                    <td className="td text-right">
+                      {!closed && (
+                        <button className="btn-ghost btn-sm" disabled={take.isPending} onClick={() => take.mutate(g.id)}>
+                          Take back
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 

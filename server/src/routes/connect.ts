@@ -10,6 +10,7 @@
  *   POST   /connect/:system/metrics                   report figures per account
  *   POST   /connect/:system/sales                     report sales (closer and fronter credit)
  *   PUT    /connect/:system/clients                   the system's client list, for the perk rules
+ *   PUT    /connect/:system/awards                    the winners of a perk award (best calls, top QA)
  *   GET    /connect/:system/attendance/settings       how shift days are cut (time zone, boundary)
  *   POST   /connect/:system/attendance                report dialer activity per person and shift day
  *   GET    /connect/employees/:sipId                  one person's accounts and figures
@@ -22,7 +23,7 @@ import { and, asc, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { db } from '../db/client.js';
-import { attendanceDays, departments, designations, employeeLinks, employeeMetrics, employees, leaveApplications, leaveTypes, sales } from '../db/schema.js';
+import { attendanceDays, departments, designations, employeeLinks, employeeMetrics, employees, leaveApplications, leaveTypes, perkAwards, sales } from '../db/schema.js';
 import { assertCanReadEmployee, can, requirePermission } from '../auth/plugin.js';
 import { writeAudit } from '../lib/audit.js';
 import { addDays, todayISO } from '../lib/dates.js';
@@ -688,6 +689,65 @@ export async function connectRoutes(app: FastifyInstance): Promise<void> {
     const names = body.clients.filter((c) => !seen.has(c.toLowerCase()) && seen.add(c.toLowerCase())).sort((a, b) => a.localeCompare(b));
     await setSetting(db, 'saleClients', { names, system, updatedAt: new Date().toISOString() }, req.auth.userId);
     return { ok: true, clients: names.length };
+  });
+
+  /**
+   * The winners of one award for a month, from the system that decides them
+   * (the QA system for the best calls of a week, the QA console for the top
+   * QA of a month). HR sets the award and what each place wins on the Perks
+   * page; this says who won. Sending again for the same award, month and
+   * `note` (the week) replaces what this system sent before for it.
+   *
+   * A winner is named by `sipId` or by `account`, the person's id in the
+   * sending system (or in `accounts.system`, as with sales).
+   */
+  app.put('/:system/awards', { preHandler: requirePermission('sales.write') }, async (req) => {
+    const { system } = systemParam.parse(req.params);
+    const body = z
+      .object({
+        month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month is YYYY-MM'),
+        /** the award's name as on the Perks page, or its id */
+        award: z.string().trim().min(1).max(80),
+        /** which week or round; winners sent with the same note replace each other */
+        note: z.string().trim().max(200).nullable().optional(),
+        context: contextStr,
+        accounts: z.object({ system: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/), context: contextStr }).optional(),
+        winners: z
+          .array(z.object({ account: externalId.optional(), sipId: z.string().trim().min(1).optional(), place: z.number().int().min(1).max(10) }).refine((w) => w.account || w.sipId, 'Each winner needs an account or a sipId'))
+          .max(50),
+      })
+      .parse(req.body);
+    if ((await closedMonths(db)).has(body.month)) throw new ValidationError(`The payroll of ${body.month} is approved, so its awards no longer change`);
+    const type = ((await getSetting(db, 'saleRewards')).awards ?? []).find((a) => a.id === body.award || a.name.toLowerCase() === body.award.toLowerCase());
+    if (!type) throw new ValidationError(`No award named "${body.award}" is set on the Perks page`);
+    const tooFar = body.winners.find((w) => type.amounts[w.place - 1] == null);
+    if (tooFar) throw new ValidationError(`${type.name} has ${type.amounts.length} place${type.amounts.length === 1 ? '' : 's'}`);
+
+    const sipOfAccount = await accountSips(body.accounts?.system ?? system, body.accounts ? body.accounts.context : body.context, body.winners.flatMap((w) => (w.account && !w.sipId ? [w.account] : [])));
+    const given = body.winners.flatMap((w) => (w.sipId ? [w.sipId] : []));
+    const known = new Set(given.length ? (await db.select({ sipId: employees.sipId }).from(employees).where(inArray(employees.sipId, given))).map((e) => e.sipId) : []);
+    const unknown: string[] = [];
+    const rows = body.winners.flatMap((w) => {
+      const sipId = w.sipId ? (known.has(w.sipId) ? w.sipId : null) : sipOfAccount.get(w.account!) ?? null;
+      if (!sipId) {
+        unknown.push(w.sipId ?? w.account!);
+        return [];
+      }
+      return [{ sipId, month: body.month, awardId: type.id, name: type.name, place: w.place, amount: type.amounts[w.place - 1], minSales: type.minSales, note: body.note || null, source: system, createdBy: req.auth.userId }];
+    });
+    const note = body.note || null;
+    await db
+      .delete(perkAwards)
+      .where(and(eq(perkAwards.source, system), eq(perkAwards.month, body.month), eq(perkAwards.awardId, type.id), note === null ? sql`${perkAwards.note} is null` : eq(perkAwards.note, note)));
+    if (rows.length) await db.insert(perkAwards).values(rows);
+    await writeAudit(db, req, {
+      action: 'update',
+      entity: 'perk_award',
+      entityId: type.id,
+      summary: `${label(system)} sent ${rows.length} winner${rows.length === 1 ? '' : 's'} of ${type.name} for ${body.month}${note ? ` (${note})` : ''}`,
+      after: { month: body.month, award: type.name, note, winners: rows.map((r) => ({ sipId: r.sipId, place: r.place, amount: r.amount })), unknown },
+    });
+    return { ok: true, saved: rows.length, unknown };
   });
 
   app.get('/:system/attendance/settings', { preHandler: requirePermission('attendance.write', 'attendance.view') }, async () => {

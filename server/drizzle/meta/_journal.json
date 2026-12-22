@@ -134,6 +134,13 @@
       "when": 1797922800000,
       "tag": "0018_person-photo",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798009200000,
+      "tag": "0019_perk-awards",
+      "breakpoints": true
     }
   ]
 }

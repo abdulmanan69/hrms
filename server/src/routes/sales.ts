@@ -18,7 +18,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/client.js';
-import { departments, designations, employees, sales } from '../db/schema.js';
+import { departments, designations, employees, perkAwards, sales } from '../db/schema.js';
 import { assertCanReadEmployee, can, requirePermission } from '../auth/plugin.js';
 import type { AuthContext } from '../auth/session.js';
 import { writeAudit } from '../lib/audit.js';
@@ -77,10 +77,29 @@ const rewardSchema = z.object({
         dpPctTiers: tiers,
         dpTargetTiers: tiers,
         deductCancelled: z.boolean(),
+        dailyTiers: tiers.default([]),
+        discountCountTiers: z
+          .array(z.object({ sales: z.number().int().min(1).max(100_000), upTo: z.number().min(0).max(1_000_000_000), amount: pkrAmount }))
+          .max(20)
+          .default([]),
+        firstPaymentPct: z.number().min(0).max(1000).default(0),
       }),
     )
     .max(200)
     .refine((r) => new Set(r.map((x) => x.id)).size === r.length, 'Two rules have the same id'),
+  awards: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(40),
+        name: z.string().trim().min(1, 'Every award needs a name').max(80),
+        amounts: z.array(pkrAmount).min(1, 'An award needs an amount').max(10),
+        minSales: z.number().int().min(1).max(100_000).nullable(),
+        every: z.enum(['week', 'month']),
+      }),
+    )
+    .max(50)
+    .refine((a) => new Set(a.map((x) => x.id)).size === a.length, 'Two awards have the same id')
+    .default([]),
 });
 
 /** The details a reward rule looks at; a key left out is not changed. */
@@ -395,7 +414,7 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
       if (missing) throw new ValidationError(`No employee with SIP ID ${missing}`);
     }
     for (const r of body.rules) {
-      for (const t of [r.grossTiers, r.dpPctTiers, r.dpTargetTiers]) t.sort((a, b) => a.from - b.from);
+      for (const t of [r.grossTiers, r.dpPctTiers, r.dpTargetTiers, r.dailyTiers ?? []]) t.sort((a, b) => a.from - b.from);
       r.discountTiers.sort((a, b) => a.upTo - b.upTo);
     }
     const before = await getSetting(db, 'saleRewards');
@@ -404,11 +423,70 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
       action: 'update',
       entity: 'incentive_plan',
       entityId: 'rewards',
-      summary: `updated the client reward rules (${body.rules.length} rule${body.rules.length === 1 ? '' : 's'}: ${body.rules.map((r) => r.name).join(', ') || 'none'})`,
+      summary: `updated the perks (${body.rules.length} rule${body.rules.length === 1 ? '' : 's'}: ${body.rules.map((r) => r.name).join(', ') || 'none'}; ${(body.awards ?? []).length} award${(body.awards ?? []).length === 1 ? '' : 's'}: ${(body.awards ?? []).map((a) => a.name).join(', ') || 'none'})`,
       before,
       after: body,
     });
     return body;
+  });
+
+  /* ------------------------------ awards ------------------------------ */
+
+  /** The prizes given for a month, with what each winner has sold so far against the bench. */
+  app.get('/awards', async (req) => {
+    if (!can(req.auth, 'sales.view') && !can(req.auth, 'sales.manage')) throw new ForbiddenError('Missing permission: sales.view');
+    const q = z.object({ month: month.default(todayISO().slice(0, 7)) }).parse(req.query);
+    const rows = await db
+      .select({ id: perkAwards.id, sipId: perkAwards.sipId, name: employeeNameSql, awardId: perkAwards.awardId, award: perkAwards.name, place: perkAwards.place, amount: perkAwards.amount, minSales: perkAwards.minSales, note: perkAwards.note, source: perkAwards.source, createdAt: perkAwards.createdAt })
+      .from(perkAwards)
+      .innerJoin(employees, eq(perkAwards.sipId, employees.sipId))
+      .where(eq(perkAwards.month, q.month))
+      .orderBy(asc(perkAwards.name), asc(perkAwards.place), asc(perkAwards.id));
+    const counted = await salesCounts(db, q.month, [...new Set(rows.map((r) => r.sipId))]);
+    return {
+      month: q.month,
+      closed: (await closedMonths(db)).has(q.month),
+      data: rows.map((r) => {
+        const c = counted.get(r.sipId);
+        const sold = (c?.closer ?? 0) + (c?.fronter ?? 0);
+        return { ...r, sold, paid: r.minSales == null || sold >= r.minSales };
+      }),
+    };
+  });
+
+  app.post('/awards', manage, async (req) => {
+    const body = z
+      .object({ awardId: z.string().trim().min(1), sipId: z.string().trim().min(1), month, place: z.number().int().min(1).max(10), note: z.string().trim().max(200).nullable().optional() })
+      .parse(req.body);
+    if ((await closedMonths(db)).has(body.month)) throw new ValidationError(`${monthLabel(body.month)} payroll is approved, so no award can be added to it`);
+    const type = ((await getSetting(db, 'saleRewards')).awards ?? []).find((a) => a.id === body.awardId);
+    if (!type) throw new NotFoundError('Award not found. Save the awards first');
+    const amount = type.amounts[body.place - 1];
+    if (amount == null) throw new ValidationError(`${type.name} has ${type.amounts.length} place${type.amounts.length === 1 ? '' : 's'}`);
+    const [emp] = await db.select({ sipId: employees.sipId, name: employeeNameSql }).from(employees).where(eq(employees.sipId, body.sipId));
+    if (!emp) throw new NotFoundError(`No employee with SIP ID ${body.sipId}`);
+    const [row] = await db
+      .insert(perkAwards)
+      .values({ sipId: body.sipId, month: body.month, awardId: type.id, name: type.name, place: body.place, amount, minSales: type.minSales, note: body.note || null, createdBy: req.auth.userId })
+      .returning();
+    await writeAudit(db, req, {
+      action: 'create',
+      entity: 'perk_award',
+      entityId: row.id,
+      summary: `gave ${emp.name} the award ${type.name} (place ${body.place}, ${pkr(amount)}) for ${monthLabel(body.month)}`,
+      after: row,
+    });
+    return row;
+  });
+
+  app.delete('/awards/:id', manage, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const [row] = await db.select().from(perkAwards).where(eq(perkAwards.id, id));
+    if (!row) throw new NotFoundError('Award not found');
+    if ((await closedMonths(db)).has(row.month)) throw new ValidationError(`${monthLabel(row.month)} payroll is approved, so its awards no longer change`);
+    await db.delete(perkAwards).where(eq(perkAwards.id, id));
+    await writeAudit(db, req, { action: 'delete', entity: 'perk_award', entityId: id, summary: `took back the award ${row.name} (${pkr(row.amount)}) of SIP ${row.sipId} for ${monthLabel(row.month)}`, before: row });
+    return { ok: true };
   });
 
   app.get('/plan', async (req) => {

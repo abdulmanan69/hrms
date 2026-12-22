@@ -163,3 +163,42 @@ describe('who a rule is for', () => {
     expect(r).toEqual({ counts: { closer: 1, fronter: 0, days: { closer: [1], fronter: [] } }, additions: [], deduction: 0, details: [] });
   });
 });
+
+describe('more perks', () => {
+  const base = { id: 'p', name: 'Perk', enabled: true, client: '', role: 'all' as const, sipIds: [], daysLimit: null, rewardPct: 0, grossTiers: [], discountTiers: [], discountOn: 'current' as const, dpPctTiers: [], dpTargetTiers: [], deductCancelled: true };
+  const flat = { closer: { mode: 'reached' as const, slabs: [{ from: 1, rate: 1000 }] }, fronter: { mode: 'reached' as const, slabs: [] }, includeInPayroll: true };
+  let n = 100;
+  const made = (saleDate: string, extra: Record<string, unknown> = {}) => ({ id: n++, sipId: 'W1', role: 'closer' as const, saleDate, client: 'Acme', value: 1000, discount: null, downPayment: null, cancelledOn: null, firstPaymentOn: null, ...extra });
+
+  it('pays a day that reached the daily step, each such day', () => {
+    const sales = [...Array.from({ length: 5 }, () => made('2026-12-03')), ...Array.from({ length: 6 }, () => made('2026-12-04')), ...Array.from({ length: 4 }, () => made('2026-12-05'))];
+    const r = computeRewards('2026-12', sales, flat, { rules: [{ ...base, dailyTiers: [{ from: 5, amount: 10000 }] }] });
+    expect(r.additions).toEqual([{ component: 'Daily sales perk', amount: 20000 }]);
+  });
+
+  it('pays once for enough sales within a discount limit', () => {
+    const rules = [{ ...base, discountCountTiers: [{ sales: 3, upTo: 50, amount: 4000 }, { sales: 5, upTo: 50, amount: 9000 }] }];
+    const three = [made('2026-12-03', { discount: 10 }), made('2026-12-04', { discount: 50 }), made('2026-12-05', { discount: 0 }), made('2026-12-06', { discount: 80 }), made('2026-12-07')];
+    expect(computeRewards('2026-12', three, flat, { rules }).additions).toEqual([{ component: 'Discount reward', amount: 4000 }]);
+    expect(computeRewards('2026-12', three.slice(0, 2), flat, { rules }).additions).toEqual([]);
+    const five = [...three, made('2026-12-08', { discount: 20 }), made('2026-12-09', { discount: 30 })];
+    expect(computeRewards('2026-12', five, flat, { rules }).additions).toEqual([{ component: 'Discount reward', amount: 9000 }]);
+  });
+
+  it('pays a share of the incentive again when the first monthly payment comes', () => {
+    const sales = [made('2026-11-03', { firstPaymentOn: '2026-12-10' }), made('2026-11-04')];
+    const rules = [{ ...base, firstPaymentPct: 20 }];
+    expect(computeRewards('2026-12', sales, flat, { rules }).additions).toEqual([{ component: 'First payment perk', amount: 200 }]);
+    expect(computeRewards('2026-11', sales, flat, { rules }).additions).toEqual([]);
+  });
+
+  it('pays an award given by hand, unless the bench is not reached', () => {
+    const sales = Array.from({ length: 25 }, (_, i) => made(`2026-12-${String((i % 20) + 1).padStart(2, '0')}`));
+    const award = { name: 'Top QA', place: 2, amount: 15000, minSales: 25, note: null };
+    const r = computeRewards('2026-12', sales, flat, { rules: [] }, [award, { name: 'Best call', place: 1, amount: 5000, minSales: null, note: 'week 2' }]);
+    expect(r.additions).toEqual([{ component: 'Perk award', amount: 20000 }]);
+    expect(r.details.map((d) => d.basis)).toEqual(['2nd place', '1st place, week 2']);
+    expect(computeRewards('2026-12', sales.slice(0, 24), flat, { rules: [] }, [award]).additions).toEqual([]);
+    expect(computeRewards('2026-12', [], flat, { rules: [] }, [{ ...award, minSales: null }]).additions).toEqual([{ component: 'Perk award', amount: 15000 }]);
+  });
+});

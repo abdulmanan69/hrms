@@ -15,21 +15,28 @@
  *     gross      an amount by the number of sales made (cancelled included)
  *     discount   an amount per sale by the discount given (when the rule
  *                pays it on this month's sales)
+ *     daily      an amount for each day by the sales made that day
+ *     discountCount  an amount once, for enough sales within a discount limit
  *
  *   earlier sales
  *     discount   the same, on last month's sales (when the rule says so)
  *     dpPercent  an amount per sale by its down payment as a % of the sale
  *                value, in the month the first monthly payment is received
  *     dpTarget   an amount by the total down payment of last month's sales
+ *     firstPayment  a % of the incentive a sale earned, paid again in the
+ *                month its first monthly payment is received
  *     cancelled  a sale of an earlier month cancelled in M within the rule's
  *                days limit: the incentive it earned is taken back
+ *
+ * Awards are prizes HR gave a person by hand for the month. One is paid when
+ * the person's counted sales of the month reach the award's bench, if it has one.
  *
  * A sale cancelled within the days limit in its own month does not count for
  * that month. A sale cancelled after the limit keeps what it earned.
  */
 import { monthBounds, monthOf } from '../lib/dates.js';
 import { computeIncentive, SALE_ROLES, type SaleRole } from './incentives.js';
-import type { DiscountTier, IncentiveSettings, RewardRule, RewardSettings, RewardTier } from './settings.js';
+import type { DiscountCountTier, DiscountTier, IncentiveSettings, RewardRule, RewardSettings, RewardTier } from './settings.js';
 
 /** Sales in the month per role; `days` holds the count of each day that had sales (for plans that pay per day). */
 export type RoleCounts = Record<SaleRole, number> & { days?: Record<SaleRole, number[]> };
@@ -49,13 +56,24 @@ export interface RewardSale {
   firstPaymentOn: string | null;
 }
 
-export type RewardKind = 'percent' | 'gross' | 'discount' | 'dpPercent' | 'dpTarget' | 'cancelled';
+export type RewardKind = 'percent' | 'gross' | 'discount' | 'discountCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'cancelled';
+
+/** A prize given to a person for a month, as payroll sees it. */
+export interface GivenAward {
+  name: string;
+  place: number;
+  amount: number;
+  /** counted sales the person needs in the month to be paid; null = none */
+  minSales: number | null;
+  note: string | null;
+}
 
 export interface RewardDetail {
   kind: RewardKind;
-  /** the rule's name; empty for cancelled sales */
+  /** the rule's or the award's name; empty for cancelled sales */
   rule: string;
-  role: SaleRole;
+  /** absent for an award, which is not for one role */
+  role?: SaleRole;
   /** what the amount was worked from, in words */
   basis: string;
   /** PKR; a cancelled-sales row is the amount taken back */
@@ -76,6 +94,10 @@ export const REWARD_COMPONENT: Record<Exclude<RewardKind, 'cancelled'>, string> 
   percent: 'Client reward',
   gross: 'Gross sales reward',
   discount: 'Discount reward',
+  discountCount: 'Discount reward',
+  daily: 'Daily sales perk',
+  firstPayment: 'First payment perk',
+  award: 'Perk award',
   dpPercent: 'Down payment reward',
   dpTarget: 'Down payment reward',
 };
@@ -129,6 +151,13 @@ export function discountAmount(tiers: DiscountTier[], discount: number): number 
   return hit?.amount ?? 0;
 }
 
+/** The most a discount-count step pays for these sales: a step is met when enough sales are within its discount limit. */
+export function discountCountAmount(tiers: DiscountCountTier[], discounts: number[]): number {
+  let best = 0;
+  for (const t of tiers) if (t.sales >= 1 && discounts.filter((d) => d <= t.upTo).length >= t.sales) best = Math.max(best, t.amount);
+  return best;
+}
+
 function countsOf(sales: RewardSale[]): RoleCounts {
   const perDay: Record<SaleRole, Map<string, number>> = { closer: new Map(), fronter: new Map() };
   for (const s of sales) perDay[s.role].set(s.saleDate, (perDay[s.role].get(s.saleDate) ?? 0) + 1);
@@ -152,7 +181,7 @@ export function countedSales(month: string, sales: RewardSale[], rules: RewardRu
  * confirmed sales up to the end of that month (the earlier months as far back
  * as cancellations and first payments should still be looked at).
  */
-export function computeRewards(month: string, sales: RewardSale[], plan: IncentiveSettings, settings: RewardSettings): PersonRewards {
+export function computeRewards(month: string, sales: RewardSale[], plan: IncentiveSettings, settings: RewardSettings, awards: GivenAward[] = []): PersonRewards {
   const { start, end } = monthBounds(month);
   const prev = monthBounds(prevMonth(month));
   const dayBefore = prev.end;
@@ -197,6 +226,36 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
         won.reduce((n, x) => n + discountAmount(rule.discountTiers, x.discount!), 0),
       );
 
+      const within = forDiscount.map((x) => x.discount!);
+      const countPay = discountCountAmount(rule.discountCountTiers ?? [], within);
+      if (countPay > 0) {
+        const met = (rule.discountCountTiers ?? []).filter((t) => t.amount === countPay && within.filter((d) => d <= t.upTo).length >= t.sales)[0];
+        add('discountCount', rule, role, `${s(within.filter((d) => d <= met.upTo).length, 'sale')} of ${rule.discountOn === 'current' ? 'this' : 'last'} month with a discount of ${met.upTo} or less (needs ${met.sales})`, countPay);
+      }
+
+      if (rule.dailyTiers?.length) {
+        const perDay = new Map<string, number>();
+        for (const x of curCounted) perDay.set(x.saleDate, (perDay.get(x.saleDate) ?? 0) + 1);
+        const won = [...perDay.values()].filter((n) => tierAmount(rule.dailyTiers!, n) > 0);
+        add('daily', rule, role, `${s(won.length, 'day')} that reached the daily sales step`, won.reduce((n, d) => n + tierAmount(rule.dailyTiers!, d), 0));
+      }
+
+      if ((rule.firstPaymentPct ?? 0) > 0) {
+        // each sale's share of the incentive its own month earned for the role
+        const shareOf = new Map<string, number>();
+        const share = (m: string) => {
+          if (!shareOf.has(m)) {
+            const b = monthBounds(m);
+            const c = countsOf(withRule.filter((x) => x.s.saleDate >= b.start && x.s.saleDate <= b.end && counted(x.s, x.rule, end)).map((x) => x.s));
+            shareOf.set(m, c[role] > 0 ? computeIncentive(c[role], plan[role], c.days?.[role]).amount / c[role] : 0);
+          }
+          return shareOf.get(m)!;
+        };
+        const got = mine.filter((x) => x.firstPaymentOn && x.firstPaymentOn >= start && x.firstPaymentOn <= end && counted(x, rule, end));
+        const base = got.reduce((n, x) => n + share(monthOf(x.saleDate)), 0);
+        if (got.length) add('firstPayment', rule, role, `${rule.firstPaymentPct}% of PKR ${Math.round(base)} incentive on ${s(got.length, 'sale')} with the first monthly payment received`, Math.round((base * rule.firstPaymentPct!) / 100));
+      }
+
       const paid = mine.filter(
         (x) => x.firstPaymentOn && x.firstPaymentOn >= start && x.firstPaymentOn <= end && x.downPayment != null && (x.value ?? 0) > 0 && counted(x, rule, end),
       );
@@ -212,6 +271,14 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
       const dpTotal = last.reduce((n, x) => n + (x.downPayment ?? 0), 0);
       if (dpTotal > 0) add('dpTarget', rule, role, `down payments of ${Math.round(dpTotal)} on last month's sales`, tierAmount(rule.dpTargetTiers, dpTotal));
     }
+  }
+
+  // prizes given by hand; one with a bench is paid only when the month's counted sales reach it
+  const sold = counts.closer + counts.fronter;
+  for (const a of awards) {
+    if (a.amount <= 0 || (a.minSales != null && sold < a.minSales)) continue;
+    const place = a.place === 1 ? '1st' : a.place === 2 ? '2nd' : a.place === 3 ? '3rd' : `${a.place}th`;
+    details.push({ kind: 'award', rule: a.name, basis: `${place} place${a.note ? `, ${a.note}` : ''}`, amount: a.amount });
   }
 
   // earlier sales cancelled this month: what their month earned with them, less what it earns without

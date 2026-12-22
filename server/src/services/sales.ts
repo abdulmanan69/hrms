@@ -4,9 +4,9 @@
  */
 import { and, eq, gte, inArray, lte } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
-import { payrollRuns, sales } from '../db/schema.js';
+import { payrollRuns, perkAwards, sales } from '../db/schema.js';
 import { monthBounds } from '../lib/dates.js';
-import { computeRewards, countedSales, type PersonRewards, type RewardSale, type RoleCounts } from './clientRewards.js';
+import { computeRewards, countedSales, type GivenAward, type PersonRewards, type RewardSale, type RoleCounts } from './clientRewards.js';
 import { computeIncentive, planFor, ROLE_COMPONENT, SALE_ROLES, type IncentiveResult, type SaleRole } from './incentives.js';
 import { getSetting, type IncentiveSettings } from './settings.js';
 
@@ -81,8 +81,18 @@ export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]):
 export async function rewardsFor(tx: DbOrTx, month: string, plan: IncentiveSettings, sipIds?: string[]): Promise<Map<string, PersonRewards>> {
   const settings = await getSetting(tx, 'saleRewards');
   const out = new Map<string, PersonRewards>();
-  for (const [sipId, list] of await rewardSales(tx, monthsBack(month, LOOKBACK_MONTHS), month, sipIds)) {
-    out.set(sipId, computeRewards(month, list, planFor(plan, sipId), settings));
+  if (sipIds && sipIds.length === 0) return out;
+  // prizes HR gave for this month, per person
+  const given = new Map<string, GivenAward[]>();
+  const rows = await tx
+    .select()
+    .from(perkAwards)
+    .where(sipIds ? and(eq(perkAwards.month, month), inArray(perkAwards.sipId, sipIds)) : eq(perkAwards.month, month));
+  for (const a of rows) given.set(a.sipId, [...(given.get(a.sipId) ?? []), { name: a.name, place: a.place, amount: a.amount, minSales: a.minSales, note: a.note }]);
+  const sold = await rewardSales(tx, monthsBack(month, LOOKBACK_MONTHS), month, sipIds);
+  // a person with a prize and no sales still gets it worked (and refused, when it has a bench)
+  for (const sipId of new Set([...sold.keys(), ...given.keys()])) {
+    out.set(sipId, computeRewards(month, sold.get(sipId) ?? [], planFor(plan, sipId), settings, given.get(sipId)));
   }
   return out;
 }

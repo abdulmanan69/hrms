@@ -1031,6 +1031,38 @@ export const employeeMetrics = pgTable(
 );
 
 /**
+ * A prize HR gave a person by hand for a month (best calls of a week, top QA):
+ * the award type is in the saleRewards setting; the name, bench and amount are
+ * copied here so a later change of the type does not change what was given.
+ */
+export const perkAwards = pgTable(
+  'perk_awards',
+  {
+    id: serial('id').primaryKey(),
+    companyId: companyId(),
+    sipId: text('sip_id').notNull(),
+    /** the payroll month it is paid in, 'YYYY-MM' */
+    month: text('month').notNull(),
+    awardId: text('award_id').notNull(),
+    name: text('name').notNull(),
+    place: integer('place').notNull().default(1),
+    amount: integer('amount').notNull(),
+    /** counted sales the person needs in the month to be paid; null = none */
+    minSales: integer('min_sales'),
+    /** which week, which call: free text */
+    note: text('note'),
+    /** 'manual' when HR gave it, else the system that sent the winners (the QA system) */
+    source: text('source').notNull().default('manual'),
+    createdBy: integer('created_by').references((): AnyPgColumn => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({ name: 'perk_awards_employee_fk', columns: [t.companyId, t.sipId], foreignColumns: [employees.companyId, employees.sipId] }).onUpdate('cascade'),
+    index('perk_awards_month_idx').on(t.companyId, t.month),
+  ],
+);
+
+/**
  * One sale credited to one person. A sale from a dialer usually gives two
  * rows with the same external_ref: the closer who made it and the fronter
  * whose transfer led to it. Voided rows stay for the record and earn nothing.
@@ -1177,4 +1209,5 @@ export const TENANT_TABLES = [
   'attendance_days',
   'apply_links',
   'candidate_documents',
+  'perk_awards',
 ] as const;

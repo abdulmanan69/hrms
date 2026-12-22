@@ -52,9 +52,46 @@ export interface RewardRule {
   dpPctTiers: RewardTier[];
   dpTargetTiers: RewardTier[];
   deductCancelled: boolean;
+  /** per day: a day with `from` sales or more pays `amount` */
+  dailyTiers?: RewardTier[];
+  /** once a month: `sales` or more sales each with a discount of `upTo` or less pay `amount` */
+  discountCountTiers?: DiscountCountTier[];
+  /** % of the incentive a sale earned, paid again when its first monthly payment is received */
+  firstPaymentPct?: number;
+}
+export interface DiscountCountTier {
+  sales: number;
+  upTo: number;
+  amount: number;
+}
+/** A prize HR gives by hand: what each place wins and the sales a winner needs to be paid. */
+export interface AwardType {
+  id: string;
+  name: string;
+  amounts: number[];
+  minSales: number | null;
+  every: 'week' | 'month';
 }
 export interface RewardSettings {
   rules: RewardRule[];
+  awards?: AwardType[];
+}
+export interface GivenAward {
+  id: number;
+  sipId: string;
+  name: string;
+  awardId: string;
+  award: string;
+  place: number;
+  amount: number;
+  minSales: number | null;
+  note: string | null;
+  /** 'manual' when HR gave it, else the system that sent it */
+  source?: string;
+  /** the winner's counted sales in the month so far */
+  sold: number;
+  /** false while the bench is not reached: payroll leaves it out */
+  paid: boolean;
 }
 
 export interface SaleDetails {
@@ -148,6 +185,9 @@ export const salesApi = {
   clients: () => api<{ data: string[]; sent?: { count: number; system: string | null; updatedAt: string | null } }>('/sales/clients'),
   rewards: () => api<RewardSettings>('/sales/rewards'),
   saveRewards: (body: RewardSettings) => api<RewardSettings>('/sales/rewards', { method: 'PUT', body }),
+  awards: (month: string) => api<{ month: string; closed: boolean; data: GivenAward[] }>('/sales/awards', { query: { month } }),
+  giveAward: (body: { awardId: string; sipId: string; month: string; place: number; note?: string | null }) => api('/sales/awards', { method: 'POST', body }),
+  takeAward: (id: number) => api(`/sales/awards/${id}`, { method: 'DELETE' }),
   plan: () => api<IncentivePlan>('/sales/plan'),
   savePlan: (plan: IncentivePlan) => api<IncentivePlan>('/sales/plan', { method: 'PUT', body: plan }),
   person: (sipId: string, month: string) => api<PersonMonth>(`/sales/people/${encodeURIComponent(sipId)}`, { query: { month } }),

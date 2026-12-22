@@ -103,7 +103,7 @@ export interface Payslip {
   loan: { balanceBefore: number; deducted: number; balanceAfter: number; installment: number; given: Array<{ type: 'loan' | 'advance'; amount: number; date: string; note: string | null }> } | null;
   sales: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number } | null;
   /** client-wise rewards and the cancelled-sale deduction, each with its working */
-  rewards?: Array<{ kind: 'percent' | 'gross' | 'discount' | 'dpPercent' | 'dpTarget' | 'cancelled'; rule: string; role: 'closer' | 'fronter'; basis: string; amount: number }>;
+  rewards?: Array<{ kind: 'percent' | 'gross' | 'discount' | 'discountCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'cancelled'; rule: string; role?: 'closer' | 'fronter'; basis: string; amount: number }>;
   currentSalaryDays: number;
   newSalaryDays: number;
   notJoinedDays: number;

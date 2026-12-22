@@ -175,9 +175,38 @@ export interface RewardRule {
   dpTargetTiers: RewardTier[];
   /** take back the incentive of an earlier month's sale when it is cancelled within the days limit */
   deductCancelled: boolean;
+  /** per day: a day with `from` sales or more pays `amount`; the days of the month are added */
+  dailyTiers?: RewardTier[];
+  /** once a month: `sales` or more sales each with a discount of `upTo` or less pay `amount` */
+  discountCountTiers?: DiscountCountTier[];
+  /** % of the incentive a sale earned, paid again in the month its first monthly payment is received; 0 = none */
+  firstPaymentPct?: number;
+}
+
+/** `sales` or more sales, each with a discount of `upTo` or less, earn `amount` (PKR) for the month. */
+export interface DiscountCountTier {
+  sales: number;
+  upTo: number;
+  amount: number;
+}
+
+/**
+ * A prize HR gives by hand to named people (best calls of the week, top QA of
+ * the month): what each place wins, and the sales a winner needs to be paid.
+ */
+export interface AwardType {
+  id: string;
+  name: string;
+  /** PKR by place: first, second, third... */
+  amounts: number[];
+  /** the winner's counted sales in the month must reach this to be paid; null = no bench */
+  minSales: number | null;
+  every: 'week' | 'month';
 }
 
 export interface RewardSettings {
+  /** prizes given by hand (table perk_awards holds who won) */
+  awards?: AwardType[];
   rules: RewardRule[];
 }
 
