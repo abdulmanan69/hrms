@@ -327,7 +327,8 @@ export const payrollApi = {
     api<{ run: Run; skipped: Skipped[]; removed: Skipped[]; negative: NegativeNet[] }>(`/payroll/runs/${id}/recompute`, { method: 'POST', body: {} }),
   approve: (id: number) => api<{ run: Run }>(`/payroll/runs/${id}/approve`, { method: 'POST', body: {} }),
   pay: (id: number) => api<{ run: Run }>(`/payroll/runs/${id}/pay`, { method: 'POST', body: {} }),
-  reopen: (id: number) => api<{ run: Run }>(`/payroll/runs/${id}/reopen`, { method: 'POST', body: {} }),
+  /** `reason` is needed to reopen a run that is already paid */
+  reopen: (id: number, reason?: string) => api<{ run: Run }>(`/payroll/runs/${id}/reopen`, { method: 'POST', body: reason ? { reason } : {} }),
   deleteRun: (id: number) => api<void>(`/payroll/runs/${id}`, { method: 'DELETE' }),
   exportUrl: (id: number) => downloadUrl(`/payroll/runs/${id}/export.csv`),
   bankUrl: (id: number) => downloadUrl(`/payroll/runs/${id}/bank.csv`),

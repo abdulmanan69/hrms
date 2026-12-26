@@ -478,6 +478,7 @@ export function ConfirmModal({
   confirmLabel,
   danger,
   busy,
+  blocked,
   onConfirm,
   onClose,
   children,
@@ -488,6 +489,8 @@ export function ConfirmModal({
   confirmLabel: string;
   danger?: boolean;
   busy?: boolean;
+  /** keeps the confirm button off until the dialog's own check is done (a box ticked, a reason typed) */
+  blocked?: boolean;
   onConfirm: () => void;
   onClose: () => void;
   children?: ReactNode;
@@ -502,7 +505,7 @@ export function ConfirmModal({
           <button className="btn-secondary" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className={danger ? 'btn-danger' : 'btn-primary'} onClick={onConfirm} disabled={busy}>
+          <button className={danger ? 'btn-danger' : 'btn-primary'} onClick={onConfirm} disabled={busy || blocked}>
             {busy && <Loader2 size={16} strokeWidth={1.5} className="animate-spin" />}
             {confirmLabel}
           </button>

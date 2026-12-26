@@ -18,11 +18,11 @@ import {
 } from '../db/schema.js';
 import { can, requirePermission, requireSelf } from '../auth/plugin.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
-import { writeAudit } from '../lib/audit.js';
+import { notify, writeAudit } from '../lib/audit.js';
 import { isISODate, isMonth, monthBounds, todayISO } from '../lib/dates.js';
 import { sendCsv, toCsv } from '../lib/csv.js';
 import { offsetOf, pageMeta, paginationSchema } from '../lib/pagination.js';
-import { employeeNameSql, fullName } from '../services/people.js';
+import { employeeNameSql, fullName, userIdForSip } from '../services/people.js';
 import { getSetting, setSetting, type PayrollSettings } from '../services/settings.js';
 import { logoDataUrl } from '../services/logo.js';
 import { A_COMPONENTS, AUTO_C_COMPONENTS, overtimePay, withStandardLines } from '../services/payrollEngine.js';
@@ -445,23 +445,46 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(req.params);
     return db.transaction(async (tx) => {
       const run = await getRun(tx, id, true);
-      if (run.status !== 'approved') throw new ConflictError(run.status === 'paid' ? 'A paid run cannot be reopened' : 'The run is already a draft');
+      if (run.status === 'draft') throw new ConflictError('The run is already a draft');
+      const wasPaid = run.status === 'paid';
+      const label = monthLabel(run.periodMonth);
+      // a paid run was told to the staff and may be in the bank already: it needs a reason on record
+      const { reason } = z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {});
+      if (wasPaid) {
+        if (!reason || reason.length < 5) throw new ValidationError('Say why the paid run is reopened');
+        // later months worked their tax and loans from this one: they go back to draft first
+        const [later] = await tx
+          .select({ month: payrollRuns.periodMonth, status: payrollRuns.status })
+          .from(payrollRuns)
+          .where(and(ne(payrollRuns.status, 'draft'), sql`${payrollRuns.periodMonth} > ${run.periodMonth}`))
+          .orderBy(asc(payrollRuns.periodMonth))
+          .limit(1);
+        if (later) throw new ConflictError(`The ${monthLabel(later.month)} run is ${later.status} and was worked from ${label}. Reopen that run first`);
+      }
       const removed = await tx.delete(loansAdvances).where(eq(loansAdvances.runId, id)).returning({ sipId: loansAdvances.sipId });
       for (const sipId of new Set(removed.map((r) => r.sipId))) await rebalanceLoans(tx, sipId);
       const leaveReturned = await returnRunLeave(tx, id);
       const [after] = await tx
         .update(payrollRuns)
-        .set({ status: 'draft', approvedBy: null, approvedAt: null, updatedAt: new Date() })
+        .set({ status: 'draft', approvedBy: null, approvedAt: null, paidAt: null, updatedAt: new Date() })
         .where(eq(payrollRuns.id, id))
         .returning();
       await writeAudit(tx, req, {
         action: 'reopen',
         entity: 'payroll_run',
         entityId: id,
-        summary: `reopened the ${monthLabel(run.periodMonth)} payroll run`,
-        before: { status: run.status },
-        after: { status: after.status, loanDeductionsRemoved: removed.length, leaveEntriesReturned: leaveReturned },
+        summary: wasPaid ? `reopened the paid ${label} payroll run: ${reason}` : `reopened the ${label} payroll run`,
+        before: { status: run.status, paidAt: run.paidAt },
+        after: { status: after.status, loanDeductionsRemoved: removed.length, leaveEntriesReturned: leaveReturned, ...(wasPaid ? { reason } : {}) },
       });
+      if (wasPaid) {
+        // the staff were told their payslip was ready: tell them it is being corrected
+        const slips = await tx.select({ sipId: payslips.sipId }).from(payslips).where(eq(payslips.runId, id));
+        for (const s of slips) {
+          const uid = await userIdForSip(tx, s.sipId);
+          if (uid) await notify(tx, [uid], { title: `Your ${label} payslip is being corrected. It will be back when payroll is approved again`, link: '/me/payslips' });
+        }
+      }
       const totals = await runTotals(tx, [id]);
       return { run: runOut(after, totals.get(id)) };
     });

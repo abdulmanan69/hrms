@@ -23,9 +23,9 @@ import { useAuth } from '../../lib/auth';
 import { dateTime, days, money, month } from '../../lib/format';
 import { Ledger, MoneyInput, SkippedList, type LedgerSection } from './shared';
 
-type Action = 'approve' | 'pay' | 'reopen' | 'delete';
+type Action = 'approve' | 'pay' | 'reopen' | 'reopenPaid' | 'delete';
 
-const CONFIRM: Record<Action, { title: string; label: string; body: (m: string) => string; danger?: boolean }> = {
+const CONFIRM: Record<Action, { title: string; label: string; body: (m: string) => string; danger?: boolean; /** a box to tick before the button works */ check?: string }> = {
   approve: {
     title: 'Approve run',
     label: 'Approve',
@@ -34,7 +34,17 @@ const CONFIRM: Record<Action, { title: string; label: string; body: (m: string) 
   pay: {
     title: 'Mark as paid',
     label: 'Mark as paid',
-    body: (m) => `Employees are told their ${m} payslip is ready. A paid run cannot be reopened.`,
+    body: (m) =>
+      `This is the last step. Every employee is told their ${m} payslip is ready and can open it, and the month's sales and awards are final. Check the totals and the bank file first: to change anything afterwards the run has to be reopened, corrected, approved and marked as paid all over again.`,
+    check: 'I have checked the payslips and the salaries are sent',
+  },
+  reopenPaid: {
+    title: 'Reopen a paid run',
+    label: 'Reopen to edit',
+    body: (m) =>
+      `The ${m} run goes back to draft so it can be corrected or deleted. Employees lose sight of their ${m} payslip and are told it is being corrected; the loan deductions and the leave days the run took are given back. Money already sent by the bank is not changed by this. After the correction the run must be recomputed, approved and marked as paid again.`,
+    danger: true,
+    check: 'I understand this run has to be approved and paid again',
   },
   reopen: {
     title: 'Reopen run',
@@ -57,7 +67,15 @@ export function PayrollRunDetail() {
   const { can } = useAuth();
   const [search, setSearch] = useState('');
   const [openSlip, setOpenSlip] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState<Action | null>(null);
+  const [confirm, setConfirmAction] = useState<Action | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [reason, setReason] = useState('');
+  // every dialog starts with its box empty and no reason
+  const setConfirm = (a: Action | null) => {
+    setChecked(false);
+    setReason('');
+    setConfirmAction(a);
+  };
   const [recomputed, setRecomputed] = useState<{ skipped: Skipped[]; removed: Skipped[] } | null>(null);
 
   const q = useQuery({ queryKey: ['payroll', 'run', runId], queryFn: () => payrollApi.run(runId), enabled: Number.isFinite(runId) });
@@ -77,13 +95,14 @@ export function PayrollRunDetail() {
       if (a === 'approve') return (await payrollApi.approve(runId)).run;
       if (a === 'pay') return (await payrollApi.pay(runId)).run;
       if (a === 'reopen') return (await payrollApi.reopen(runId)).run;
+      if (a === 'reopenPaid') return (await payrollApi.reopen(runId, reason.trim())).run;
       await payrollApi.deleteRun(runId);
       return null;
     },
     onSuccess: (_r, a) => {
       setConfirm(null);
       void qc.invalidateQueries({ queryKey: ['payroll'] });
-      toast({ approve: 'Run approved', pay: 'Run marked as paid', reopen: 'Run reopened', delete: 'Draft run deleted' }[a]);
+      toast({ approve: 'Run approved', pay: 'Run marked as paid', reopen: 'Run reopened', reopenPaid: 'Run reopened. It is a draft again', delete: 'Draft run deleted' }[a]);
       if (a === 'delete') navigate('/payroll/runs');
     },
   });
@@ -154,6 +173,11 @@ export function PayrollRunDetail() {
             {run.status === 'approved' && can('payroll.approve') && (
               <button className="btn-secondary" onClick={() => setConfirm('reopen')}>
                 <RotateCcw {...ICON} className="text-ink-3" /> Reopen
+              </button>
+            )}
+            {run.status === 'paid' && can('payroll.approve') && (
+              <button className="btn-secondary" onClick={() => setConfirm('reopenPaid')}>
+                <RotateCcw {...ICON} className="text-ink-3" /> Reopen to edit
               </button>
             )}
             {draft && can('payroll.approve') && (
@@ -279,12 +303,26 @@ export function PayrollRunDetail() {
           danger={CONFIRM[confirm].danger}
           busy={act.isPending}
           body={CONFIRM[confirm].body(label)}
+          blocked={(!!CONFIRM[confirm].check && !checked) || (confirm === 'reopenPaid' && reason.trim().length < 5)}
           onConfirm={() => act.mutate(confirm)}
           onClose={() => {
             setConfirm(null);
             act.reset();
           }}
         >
+          {confirm === 'reopenPaid' && (
+            <label className="mt-4 block text-sm">
+              Why is it reopened?
+              <textarea className="input mt-1 h-20 py-2" maxLength={500} placeholder="What was wrong and what will be corrected" value={reason} onChange={(e) => setReason(e.target.value)} />
+              <span className="mt-1 block text-xs text-ink-3">Kept in the audit trail</span>
+            </label>
+          )}
+          {CONFIRM[confirm].check && (
+            <label className="mt-4 flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+              {CONFIRM[confirm].check}
+            </label>
+          )}
           <div className="mt-3">
             <FormError message={act.error?.message} />
           </div>
