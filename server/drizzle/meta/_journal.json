@@ -141,6 +141,13 @@
       "when": 1798009200000,
       "tag": "0019_perk-awards",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798614000000,
+      "tag": "0020_fresh-start",
+      "breakpoints": true
     }
   ]
 }

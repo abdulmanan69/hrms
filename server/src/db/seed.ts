@@ -6,7 +6,7 @@
  * - with SEED_DEMO=true, sample data loads once into an empty database:
  *   two companies, so the separation between them can be seen.
  */
-import { asc, count, eq } from 'drizzle-orm';
+import { asc, count, eq, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 import { hashPassword, verifyPassword } from '../lib/crypto.js';
 
@@ -53,6 +53,8 @@ export async function seed(): Promise<void> {
     });
   }
 
+  await restoreKeptApiKeys(first.id);
+
   // a super admin still signing in with the public default password is a takeover waiting to happen
   const admins = await rootDb.select({ email: users.email, hash: users.passwordHash }).from(users).where(eq(users.isSuperAdmin, true));
   for (const a of admins) {
@@ -65,4 +67,31 @@ export async function seed(): Promise<void> {
     const [{ n: anyStaff }] = await rootDb.select({ n: count() }).from(employees);
     if (anyStaff === 0) await seedDemo(first.id);
   }
+}
+
+/**
+ * Migration 0020 (the one-time fresh start) sets the valid API keys aside in
+ * fresh_start_api_keys. They go to the first company, owned by its first
+ * super admin, so the systems that hold them keep working. Runs once: the
+ * table is dropped in the same transaction.
+ */
+async function restoreKeptApiKeys(companyId: number): Promise<void> {
+  const found = await rootDb.execute(sql`select to_regclass('public.fresh_start_api_keys') as t`);
+  if (!(found.rows[0] as { t: string | null }).t) return;
+  const [owner] = await rootDb
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.isSuperAdmin, true))
+    .orderBy(asc(users.id))
+    .limit(1);
+  if (!owner) return;
+  await rootDb.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.company_id', ${String(companyId)}, true)`);
+    const r = await tx.execute(sql`
+      insert into api_keys (company_id, name, prefix, key_hash, scopes, created_by, expires_at, created_at)
+      select ${companyId}, name, prefix, key_hash, scopes, ${owner.id}, expires_at, created_at
+      from fresh_start_api_keys`);
+    await tx.execute(sql`drop table fresh_start_api_keys`);
+    console.log(`Fresh start: ${r.rowCount ?? 0} API keys kept`);
+  });
 }
