@@ -93,29 +93,31 @@ describe('cancelled sales', () => {
     // only in the month of the cancellation
     expect(computeRewards('2027-01', sales, plan, { rules }).deduction).toBe(0);
   });
-  it('a structure that pays cancelled sales within N days counts them, and nothing after', () => {
+  it('a structure that pays cancelled sales counts one cancelled after its N days, and nothing sooner', () => {
     const paid: IncentiveSettings = { ...plan, closer: { ...plan.closer, cancelPaidDays: 7 } };
-    // within 7 days: paid like any other sale, with or without a rule that says otherwise
-    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-10' }), null, '2026-11-30', paid)).toBe(true);
-    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-10' }), rule({ daysLimit: 30 }), '2026-11-30', paid)).toBe(true);
-    // on the 8th day: earns nothing
-    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-11' }), null, '2026-11-30', paid)).toBe(false);
+    // within 7 days: earns nothing
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-04' }), null, '2026-11-30', paid)).toBe(false);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-10' }), null, '2026-11-30', paid)).toBe(false);
+    // on the 8th day: paid like any other sale, with or without a rule that says otherwise
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-11' }), null, '2026-11-30', paid)).toBe(true);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-11' }), rule({ daysLimit: 30 }), '2026-11-30', paid)).toBe(true);
     // not cancelled yet on the day asked about
     expect(counted(sale('2026-11-03', { cancelledOn: '2026-12-11' }), null, '2026-11-30', paid)).toBe(true);
     // the other role has no such setting: a cancelled sale earns nothing there
-    expect(counted(sale('2026-11-03', { role: 'fronter', cancelledOn: '2026-11-04' }), null, '2026-11-30', paid)).toBe(false);
-    // 0 days: only a sale cancelled the day it was made is paid
+    expect(counted(sale('2026-11-03', { role: 'fronter', cancelledOn: '2026-11-25' }), null, '2026-11-30', paid)).toBe(false);
+    // 0 days: only a sale cancelled the day it was made earns nothing
     const zero: IncentiveSettings = { ...plan, closer: { ...plan.closer, cancelPaidDays: 0 } };
-    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-03' }), null, '2026-11-30', zero)).toBe(true);
-    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-04' }), null, '2026-11-30', zero)).toBe(false);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-03' }), null, '2026-11-30', zero)).toBe(false);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-04' }), null, '2026-11-30', zero)).toBe(true);
 
     const sales = [sale('2026-11-03'), sale('2026-11-05', { cancelledOn: '2026-11-09' }), sale('2026-11-06', { cancelledOn: '2026-11-20' })];
     expect(countedSales('2026-11', sales, [], paid).closer).toBe(2);
     expect(countedSales('2026-11', sales, []).closer).toBe(1);
     expect(computeRewards('2026-11', sales, paid, { rules: [] }).counts.closer).toBe(2);
   });
-  it('a structure that pays cancelled sales takes back a sale cancelled later than N days, in the month it is cancelled', () => {
+  it('a structure that pays cancelled sales takes back a sale cancelled within its N days, in the month it is cancelled', () => {
     const paid: IncentiveSettings = { ...plan, closer: { ...plan.closer, cancelPaidDays: 7 } };
+    // the sale of the 20th is cancelled 15 days later and keeps what it earned; the one of the 28th, 4 days later, does not
     const sales = [sale('2026-11-03'), sale('2026-11-20', { cancelledOn: '2026-12-05' }), sale('2026-11-28', { cancelledOn: '2026-12-02' })];
     expect(countedSales('2026-11', sales, [], paid).closer).toBe(3);
     const dec = computeRewards('2026-12', sales, paid, { rules: [] });

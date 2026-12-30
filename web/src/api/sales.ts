@@ -10,7 +10,7 @@ export interface Slab {
 export interface Plan {
   mode: 'reached' | 'stepped' | 'daily';
   slabs: Slab[];
-  /** a sale cancelled within this many days of the sale still counts and is paid; later, it earns nothing. null = not set */
+  /** a sale cancelled more than this many days after the sale still counts and is paid; within them, it earns nothing. null = not set */
   cancelPaidDays?: number | null;
 }
 /** A slab structure HR made for some people of one role: they are paid by its slabs in place of the role's own. */

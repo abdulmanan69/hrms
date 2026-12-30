@@ -302,14 +302,14 @@ function PlanCard({
             <span>
               <span className="block text-sm">Pay cancelled sales</span>
               <span className="mt-0.5 block text-xs text-ink-3">
-                A sale the customer cancels soon after it was made still counts and is paid like any other sale. One cancelled later earns nothing, and what it earned in an earlier month is
-                taken back. Not ticked: a cancelled sale earns nothing
+                A sale the customer cancels after the days below still counts and is paid like any other sale. One cancelled sooner earns nothing, and what it earned in an earlier month
+                is taken back. Not ticked: a cancelled sale earns nothing
               </span>
             </span>
           </label>
           {plan.cancelPaidDays != null && (
             <p className="mt-3 flex flex-wrap items-center gap-2 pl-7 text-sm text-ink-2">
-              Paid when cancelled within
+              Paid when cancelled more than
               <input
                 className="input num h-8 w-20"
                 inputMode="numeric"
@@ -317,7 +317,7 @@ function PlanCard({
                 onChange={(e) => onChange({ ...plan, cancelPaidDays: Math.min(3650, Number(e.target.value.replace(/[^\d]/g, '') || 0)) })}
                 aria-label="Days after the sale"
               />
-              {plan.cancelPaidDays === 1 ? 'day' : 'days'} of the sale date
+              {plan.cancelPaidDays === 1 ? 'day' : 'days'} after the sale date
             </p>
           )}
         </div>

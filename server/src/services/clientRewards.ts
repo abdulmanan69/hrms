@@ -36,11 +36,12 @@
  * A sale cancelled within the days limit in its own month does not count for
  * that month. A sale cancelled after the limit keeps what it earned.
  *
- * The person's slab structure can say the opposite for cancelled sales
- * (`cancelPaidDays`): a sale cancelled within that many days still counts and
- * is paid, one cancelled later earns nothing, and what it earned in an
- * earlier month is taken back. Where the structure says so, it decides for
- * every sale of that role, whatever the sale's rule says.
+ * The person's slab structure can set its own days for cancelled sales
+ * (`cancelPaidDays`): a sale cancelled more than that many days after the
+ * sale still counts and is paid, one cancelled within those days earns
+ * nothing, and what it earned in an earlier month is taken back. Where the
+ * structure says so, it decides for every sale of that role, whatever the
+ * sale's rule says.
  *
  * A cancelled sale that neither a structure nor a rule speaks for earns
  * nothing, and what it earned in an earlier month is taken back.
@@ -145,7 +146,7 @@ const daysApart = (from: string, to: string) => Math.round((Date.parse(to) - Dat
 export function counted(sale: RewardSale, rule: RewardRule | null, asOf: string, plan?: Pick<IncentiveSettings, SaleRole> | null): boolean {
   if (!sale.cancelledOn || sale.cancelledOn > asOf) return true;
   const paidDays = plan?.[sale.role]?.cancelPaidDays;
-  if (paidDays != null) return daysApart(sale.saleDate, sale.cancelledOn) <= paidDays;
+  if (paidDays != null) return daysApart(sale.saleDate, sale.cancelledOn) > paidDays;
   // neither the structure nor a rule speaks for it: a cancelled sale earns nothing
   if (!rule) return false;
   if (rule.daysLimit != null && daysApart(sale.saleDate, sale.cancelledOn) > rule.daysLimit) return true;
