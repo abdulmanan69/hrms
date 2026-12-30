@@ -183,7 +183,60 @@ export interface PersonMonth {
   days: PersonDay[];
 }
 
+export const REPORT_COLUMNS = ['present', 'latePaid', 'lateUnpaid', 'earlyPaid', 'earlyUnpaid', 'halfShift', 'absent', 'leave', 'off'] as const;
+export type ReportColumn = (typeof REPORT_COLUMNS)[number];
+export type ReportCounts = Record<ReportColumn, number>;
+type ReportChoices = { leads: { sipId: string; name: string }[]; sittings: string[]; labels: Record<ReportColumn, string>; today: string };
+
+export interface DayEndPerson {
+  sipId: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  column: ReportColumn;
+  /** the words of the workbook: "Unpaid late arrival", "Casual Leave", "NCNS (unpaid)" */
+  label: string;
+  arrivalAt: string | null;
+}
+
+export interface DayEndReport extends ReportChoices {
+  day: string;
+  timeZone: string;
+  totals: ReportCounts;
+  /** people with nothing marked and nothing from the dialer yet */
+  unmarked: number;
+  attended: number;
+  away: number;
+  lateOrEarly: number;
+  byDesignation: { designation: string; counts: ReportCounts }[];
+  exceptions: DayEndPerson[];
+  arrivals: DayEndPerson[];
+}
+
+export interface SummaryRow {
+  sipId: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  counts: ReportCounts;
+  leaveByType: Record<string, number>;
+  unpaidDays: number;
+  score: number | null;
+}
+
+export interface SummaryReport extends ReportChoices {
+  from: string;
+  to: string;
+  rows: SummaryRow[];
+  totals: ReportCounts;
+  unpaidDays: number;
+  leaveTypes: string[];
+  weights: { absent: number; halfShift: number; lateUnpaid: number; earlyUnpaid: number };
+}
+
 export const attendanceApi = {
+  dayEnd: (q: { day?: string } & PeopleFilter) => api<DayEndReport>('/attendance/reports/day', { query: q }),
+  summary: (q: { from: string; to: string } & PeopleFilter) => api<SummaryReport>('/attendance/reports/summary', { query: q }),
   grid: (q: { month: string } & PeopleFilter) => api<Grid>('/attendance', { query: q }),
   importSheet: (rows: SheetRow[], firstLine: number, dryRun: boolean) => api<ImportOutcome>('/attendance/import', { method: 'POST', body: { rows, firstLine, dryRun } }),
   person: (sipId: string, month: string) => api<PersonMonth>(`/attendance/people/${encodeURIComponent(sipId)}`, { query: { month } }),

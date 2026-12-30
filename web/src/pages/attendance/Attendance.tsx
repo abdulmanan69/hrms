@@ -30,6 +30,7 @@ import { useAuth } from '../../lib/auth';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { date, month as monthText, relative } from '../../lib/format';
 import { DaySheetView } from './DaySheet';
+import { ReportsView } from './Reports';
 import { ShiftsModal } from './Shifts';
 import { SheetImportModal } from './SheetImport';
 import { leaveApi } from '../../api/leave';
@@ -49,7 +50,7 @@ export function Attendance() {
   const [editing, setEditing] = useState<{ row: GridRow; day: PersonDay } | null>(null);
   const [rules, setRules] = useState(false);
   const [shiftsOpen, setShiftsOpen] = useState(false);
-  const [view, setView] = useState<'month' | 'day'>('month');
+  const [view, setView] = useState<'month' | 'day' | 'reports'>('month');
   const filter = useMemo(() => ({ department: dept || undefined, q: q || undefined, lead: lead || undefined, sitting: sitting || undefined }), [dept, q, lead, sitting]);
   // the team leads and sitting plans to filter by come with either view; kept so the selects do not empty while loading
   const [choices, setChoices] = useState<{ leads: { sipId: string; name: string }[]; sittings: string[] }>({ leads: [], sittings: [] });
@@ -68,16 +69,18 @@ export function Attendance() {
     <div>
       <PageHeader
         eyebrow="Attendance"
-        title={view === 'month' ? monthText(ym) : 'Mark a day'}
+        title={view === 'month' ? monthText(ym) : view === 'day' ? 'Mark a day' : 'Reports'}
         subtitle={
           view === 'month'
             ? 'Every shift day, from the times HR types and the dialer, judged by the attendance rules'
-            : 'Type who came in and when. Days you leave empty stay with the dialer'
+            : view === 'day'
+              ? 'Type who came in and when. Days you leave empty stay with the dialer'
+              : 'The day end report and the summary of a date range, from the same days'
         }
         actions={
           <>
             <div className="inline-flex rounded-lg border border-line p-0.5" role="tablist" aria-label="View">
-              {(['month', 'day'] as const).map((v) => (
+              {(['month', 'day', 'reports'] as const).map((v) => (
                 <button
                   key={v}
                   role="tab"
@@ -85,7 +88,7 @@ export function Attendance() {
                   className={`h-8 rounded-md px-3 text-sm ${view === v ? 'bg-raised font-medium text-ink' : 'text-ink-2 hover:text-ink'}`}
                   onClick={() => setView(v)}
                 >
-                  {v === 'month' ? 'Month' : 'Day'}
+                  {v === 'month' ? 'Month' : v === 'day' ? 'Day' : 'Reports'}
                 </button>
               ))}
             </div>
@@ -142,7 +145,9 @@ export function Attendance() {
         {view === 'month' && <Legend />}
       </div>
 
-      {view === 'day' ? (
+      {view === 'reports' ? (
+        <ReportsView filter={filter} onChoices={setChoices} />
+      ) : view === 'day' ? (
         <DaySheetView manage={manage} filter={filter} onChoices={setChoices} />
       ) : grid.isLoading ? (
         <Loading />

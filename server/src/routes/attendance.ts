@@ -20,7 +20,7 @@ import { and, asc, eq, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'd
 import { z } from 'zod';
 import { db } from '../db/client.js';
 import type { DbOrTx } from '../db/client.js';
-import { attendanceDays, departments, employeeShifts, employees, leaveApplications, leaveTypes, shifts } from '../db/schema.js';
+import { attendanceDays, departments, designations, employeeShifts, employees, leaveApplications, leaveTypes, shifts } from '../db/schema.js';
 import { assertCanReadEmployee, can, requirePermission } from '../auth/plugin.js';
 import type { AuthContext } from '../auth/session.js';
 import { writeAudit } from '../lib/audit.js';
@@ -30,6 +30,7 @@ import { employeeNameSql } from '../services/people.js';
 import { getSetting, setSetting } from '../services/settings.js';
 import { appendLedger } from '../services/leaveLedger.js';
 import { nameKey, planSheetRows, type SheetLeave } from '../services/attendanceImport.js';
+import { COLUMN_LABEL, dayEnd, rangeSummary, REPORT_COLUMNS, UNPAID_WEIGHT } from '../services/attendanceReport.js';
 import {
   KIND_LABEL,
   MANUAL_STATUSES,
@@ -51,6 +52,7 @@ import {
 } from '../services/attendance.js';
 
 const month = z.string().refine(isMonth, 'Month is YYYY-MM');
+const isoDay = z.string().refine(isISODate, 'Date is YYYY-MM-DD');
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Times are HH:MM');
 const settingsSchema = z.object({
   timeZone: z.string().refine((tz) => {
@@ -262,6 +264,7 @@ interface Person {
   managerSipId?: string | null;
   managerName?: string | null;
   sittingPlan?: string | null;
+  designation?: string | null;
 }
 
 /** Every day of the range for these people, judged. */
@@ -285,7 +288,7 @@ export async function buildDays(tx: DbOrTx, people: Person[], from: string, to: 
     .from(attendanceDays)
     .where(and(inArray(attendanceDays.sipId, sips), gte(attendanceDays.day, lookback), lte(attendanceDays.day, last)));
   const leave = await tx
-    .select({ sipId: leaveApplications.sipId, startDate: leaveApplications.startDate, endDate: leaveApplications.endDate })
+    .select({ sipId: leaveApplications.sipId, startDate: leaveApplications.startDate, endDate: leaveApplications.endDate, leaveTypeId: leaveApplications.leaveTypeId })
     .from(leaveApplications)
     .where(and(inArray(leaveApplications.sipId, sips), eq(leaveApplications.status, 'approved'), lte(leaveApplications.startDate, last), gte(leaveApplications.endDate, first)));
 
@@ -355,7 +358,8 @@ export async function buildDays(tx: DbOrTx, people: Person[], from: string, to: 
         shift,
         score: r.score,
         leaveTypeId: r.status === 'leave' ? (m?.leaveTypeId ?? null) : null,
-        leaveType: r.status === 'leave' && m?.leaveTypeId ? (typeName.get(m.leaveTypeId) ?? null) : null,
+        // the kind HR marked on the day, else the kind of the approved application that covers it
+        leaveType: r.status === 'leave' ? (typeName.get(m?.leaveTypeId ?? leave.find((l) => l.sipId === p.sipId && l.startDate <= d && l.endDate >= d)?.leaveTypeId ?? -1) ?? null) : null,
         holidayName: r.status === 'off' && leaveRules.holidays.includes(d) ? (leaveRules.holidayNames?.[d] ?? null) : null,
         excusedNo: r.excused ? myApproved.filter((x) => x.slice(0, 7) === d.slice(0, 7) && x <= d).length || 1 : null,
         sandwich: false,
@@ -396,6 +400,7 @@ const personColumns = {
   dateOfJoining: employees.dateOfJoining,
   managerSipId: employees.managerSipId,
   sittingPlan: employees.sittingPlan,
+  designation: designations.title,
 };
 const peopleFilter = {
   department: z.coerce.number().int().positive().optional(),
@@ -411,6 +416,7 @@ async function peopleFor(auth: AuthContext, upTo: string, f: { department?: numb
     .select(personColumns)
     .from(employees)
     .leftJoin(departments, eq(employees.departmentId, departments.id))
+    .leftJoin(designations, eq(employees.designationId, designations.id))
     .where(
       and(
         scope(auth),
@@ -481,6 +487,48 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
     const days = await buildDays(db, people, q.day, q.day);
     const leaveKinds = await db.select({ id: leaveTypes.id, name: leaveTypes.name }).from(leaveTypes).where(eq(leaveTypes.active, true)).orderBy(leaveTypes.sortOrder, leaveTypes.name);
     return { day: q.day, today, settings, leaveTypes: leaveKinds, ...(await filterChoices(req.auth)), data: people.map((p) => ({ ...p, day: days.get(p.sipId)![0] })) };
+  });
+
+  // The day end report of the workbook: counts per designation, the exceptions and the arrivals of one shift day.
+  app.get('/reports/day', async (req) => {
+    const settings = (await getSetting(db, 'attendance')) as AttendanceSettings;
+    const today = shiftDayOf(new Date(), settings);
+    const q = z.object({ day: isoDay.default(today), ...peopleFilter }).parse(req.query);
+    const people = await peopleFor(req.auth, q.day, q);
+    const days = await buildDays(db, people, q.day, q.day);
+    return {
+      day: q.day,
+      today,
+      timeZone: settings.timeZone,
+      columns: REPORT_COLUMNS,
+      labels: COLUMN_LABEL,
+      ...(await filterChoices(req.auth)),
+      ...dayEnd(people.map((p) => ({ person: { sipId: p.sipId, name: p.name, department: p.department, designation: p.designation ?? null }, day: days.get(p.sipId)![0] }))),
+    };
+  });
+
+  // The summary of the workbook: per person over a date range, paid and unpaid apart, and the unpaid days.
+  app.get('/reports/summary', async (req) => {
+    const settings = (await getSetting(db, 'attendance')) as AttendanceSettings;
+    const today = shiftDayOf(new Date(), settings);
+    const q = z.object({ from: isoDay, to: isoDay, ...peopleFilter }).parse(req.query);
+    if (q.from > q.to) throw new ValidationError('The first day is after the last day');
+    if ((Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 > 92) throw new ValidationError('A summary covers at most 93 days');
+    const people = await peopleFor(req.auth, q.to, q);
+    const days = await buildDays(db, people, q.from, q.to);
+    return {
+      from: q.from,
+      to: q.to,
+      today,
+      columns: REPORT_COLUMNS,
+      labels: COLUMN_LABEL,
+      weights: UNPAID_WEIGHT,
+      ...(await filterChoices(req.auth)),
+      ...rangeSummary(
+        people.map((p) => ({ sipId: p.sipId, name: p.name, department: p.department, designation: p.designation ?? null, dateOfJoining: p.dateOfJoining })),
+        days,
+      ),
+    };
   });
 
   app.get('/people/:sipId', async (req) => {
