@@ -70,8 +70,12 @@ describe('tiers', () => {
 });
 
 describe('cancelled sales', () => {
-  it('a sale without a rule counts even when cancelled', () => {
-    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-05' }), null, '2026-11-30')).toBe(true);
+  it('a cancelled sale that no structure and no rule speaks for earns nothing', () => {
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-05' }), null, '2026-11-30')).toBe(false);
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-05' }), null, '2026-11-30', plan)).toBe(false);
+    // not cancelled yet on the day asked about
+    expect(counted(sale('2026-11-03', { cancelledOn: '2026-12-05' }), null, '2026-11-30')).toBe(true);
+    expect(counted(sale('2026-11-03'), null, '2026-11-30')).toBe(true);
   });
   it('does not count when cancelled within the days limit, counts after it', () => {
     const r = rule({ daysLimit: 10 });
@@ -98,8 +102,8 @@ describe('cancelled sales', () => {
     expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-11' }), null, '2026-11-30', paid)).toBe(false);
     // not cancelled yet on the day asked about
     expect(counted(sale('2026-11-03', { cancelledOn: '2026-12-11' }), null, '2026-11-30', paid)).toBe(true);
-    // the other role has no such setting: as before
-    expect(counted(sale('2026-11-03', { role: 'fronter', cancelledOn: '2026-11-25' }), null, '2026-11-30', paid)).toBe(true);
+    // the other role has no such setting: a cancelled sale earns nothing there
+    expect(counted(sale('2026-11-03', { role: 'fronter', cancelledOn: '2026-11-04' }), null, '2026-11-30', paid)).toBe(false);
     // 0 days: only a sale cancelled the day it was made is paid
     const zero: IncentiveSettings = { ...plan, closer: { ...plan.closer, cancelPaidDays: 0 } };
     expect(counted(sale('2026-11-03', { cancelledOn: '2026-11-03' }), null, '2026-11-30', zero)).toBe(true);
@@ -107,7 +111,7 @@ describe('cancelled sales', () => {
 
     const sales = [sale('2026-11-03'), sale('2026-11-05', { cancelledOn: '2026-11-09' }), sale('2026-11-06', { cancelledOn: '2026-11-20' })];
     expect(countedSales('2026-11', sales, [], paid).closer).toBe(2);
-    expect(countedSales('2026-11', sales, []).closer).toBe(3);
+    expect(countedSales('2026-11', sales, []).closer).toBe(1);
     expect(computeRewards('2026-11', sales, paid, { rules: [] }).counts.closer).toBe(2);
   });
   it('a structure that pays cancelled sales takes back a sale cancelled later than N days, in the month it is cancelled', () => {
@@ -188,9 +192,12 @@ describe('who a rule is for', () => {
     expect(computeRewards('2026-11', [sale('2026-11-03', { sipId: 'W2' })], plan, { rules }).additions).toEqual([{ component: 'Gross sales reward', amount: 900 }]);
     expect(computeRewards('2026-11', [sale('2026-11-03', { sipId: 'W2', role: 'fronter' })], plan, { rules }).additions).toEqual([]);
   });
-  it('changes nothing when there are no rules', () => {
-    const r = computeRewards('2026-12', [sale('2026-12-03', { cancelledOn: '2026-12-04' }), sale('2026-11-03', { cancelledOn: '2026-12-04' })], plan, { rules: [] });
-    expect(r).toEqual({ counts: { closer: 1, fronter: 0, days: { closer: [1], fronter: [] } }, additions: [], deduction: 0, details: [] });
+  it('with no rules, a cancelled sale earns nothing and an earlier month gives its incentive back', () => {
+    const r = computeRewards('2026-12', [sale('2026-12-02'), sale('2026-12-03', { cancelledOn: '2026-12-04' }), sale('2026-11-03', { cancelledOn: '2026-12-04' })], plan, { rules: [] });
+    expect(r.counts.closer).toBe(1);
+    expect(r.additions).toEqual([]);
+    expect(r.deduction).toBe(1000);
+    expect(r.details).toEqual([{ kind: 'cancelled', rule: '', role: 'closer', basis: '1 sale of 2026-11 cancelled', amount: 1000 }]);
   });
 });
 

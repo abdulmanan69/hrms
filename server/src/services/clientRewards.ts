@@ -41,6 +41,9 @@
  * is paid, one cancelled later earns nothing, and what it earned in an
  * earlier month is taken back. Where the structure says so, it decides for
  * every sale of that role, whatever the sale's rule says.
+ *
+ * A cancelled sale that neither a structure nor a rule speaks for earns
+ * nothing, and what it earned in an earlier month is taken back.
  */
 import { monthBounds, monthOf } from '../lib/dates.js';
 import { computeIncentive, SALE_ROLES, type SaleRole } from './incentives.js';
@@ -143,7 +146,8 @@ export function counted(sale: RewardSale, rule: RewardRule | null, asOf: string,
   if (!sale.cancelledOn || sale.cancelledOn > asOf) return true;
   const paidDays = plan?.[sale.role]?.cancelPaidDays;
   if (paidDays != null) return daysApart(sale.saleDate, sale.cancelledOn) <= paidDays;
-  if (!rule) return true;
+  // neither the structure nor a rule speaks for it: a cancelled sale earns nothing
+  if (!rule) return false;
   if (rule.daysLimit != null && daysApart(sale.saleDate, sale.cancelledOn) > rule.daysLimit) return true;
   if (monthOf(sale.cancelledOn) > monthOf(sale.saleDate) && !rule.deductCancelled) return true;
   return false;

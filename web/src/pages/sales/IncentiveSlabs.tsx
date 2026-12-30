@@ -303,7 +303,7 @@ function PlanCard({
               <span className="block text-sm">Pay cancelled sales</span>
               <span className="mt-0.5 block text-xs text-ink-3">
                 A sale the customer cancels soon after it was made still counts and is paid like any other sale. One cancelled later earns nothing, and what it earned in an earlier month is
-                taken back
+                taken back. Not ticked: a cancelled sale earns nothing
               </span>
             </span>
           </label>
