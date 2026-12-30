@@ -113,6 +113,9 @@ export interface SalesPerson {
   designation: string | null;
   closer: number;
   fronter: number;
+  /** the sales the incentive is worked out on: without the cancelled ones that earn nothing */
+  closerCounted: number;
+  fronterCounted: number;
   value: number;
   closerIncentive: number;
   fronterIncentive: number;

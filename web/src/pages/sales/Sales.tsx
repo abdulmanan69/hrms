@@ -223,7 +223,14 @@ function PeopleTable({ s, role }: { s: SalesSummary; role: SaleRole }) {
                     </div>
                   </td>
                   <td className="td text-ink-2">{p.department ?? ''}</td>
-                  <td className="td num text-right">{p[role]}</td>
+                  <td className="td num text-right">
+                    {p[role]}
+                    {p[`${role}Counted`] < p[role] && (
+                      <span className="block text-xs font-normal text-ink-3">
+                        {p[role] - p[`${role}Counted`]} cancelled, {p[`${role}Counted`]} counted
+                      </span>
+                    )}
+                  </td>
                   <td className={`td ${structure ? '' : 'text-ink-3'}`}>{structure ?? 'Standard'}</td>
                   <td className="td text-xs text-ink-3">{nextText(p[`${role}ToNext`], counting(structure))}</td>
                   <td className="td num text-right font-medium">{money(p[`${role}Incentive`])}</td>

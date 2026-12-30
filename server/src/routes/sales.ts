@@ -212,9 +212,13 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
     const counted = await salesCounts(db, q.month, perPerson.map((p) => p.sipId));
     const people = perPerson
       .map((p) => {
-        const inc = incentiveOf(counted.get(p.sipId) ?? { closer: p.closer, fronter: p.fronter }, planFor(plan, p.sipId));
+        const paid = counted.get(p.sipId) ?? { closer: p.closer, fronter: p.fronter };
+        const inc = incentiveOf(paid, planFor(plan, p.sipId));
         return {
           ...p,
+          // the sales the incentive is worked out on: without the cancelled ones that earn nothing
+          closerCounted: paid.closer,
+          fronterCounted: paid.fronter,
           closerStructure: structureOf(plan, p.sipId, 'closer')?.name ?? null,
           fronterStructure: structureOf(plan, p.sipId, 'fronter')?.name ?? null,
           closerIncentive: inc.closer.amount,
