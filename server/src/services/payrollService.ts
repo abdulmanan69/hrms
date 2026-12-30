@@ -113,8 +113,9 @@ export async function attendanceCounts(tx: DbOrTx, month: string, sipIds: string
       if (d.day < p.dateOfJoining || (last && d.day > last)) continue;
       if (d.status === 'absent') c.absent++;
       else if (d.status === 'half_day') c.halfDays++;
-      else if (d.status === 'late') c.lates++;
-      else if (d.status === 'early_left') c.earlyLeft = (c.earlyLeft ?? 0) + 1;
+      // an excused late arrival or early leaving stays on the sheet and is not cut
+      else if (d.status === 'late') c.lates += d.excused ? 0 : 1;
+      else if (d.status === 'early_left') c.earlyLeft = (c.earlyLeft ?? 0) + (d.excused ? 0 : 1);
       else if (d.status === 'leave') c.leave = (c.leave ?? 0) + 1;
     }
     out.set(p.sipId, c);

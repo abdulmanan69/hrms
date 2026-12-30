@@ -148,6 +148,13 @@
       "when": 1798614000000,
       "tag": "0020_fresh-start",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798700400000,
+      "tag": "0021_attendance-shifts",
+      "breakpoints": true
     }
   ]
 }

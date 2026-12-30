@@ -8,34 +8,70 @@
  *   facts and works the status out when it is read, so a rule change applies
  *   to past days too:
  *
- *     manual    HR set the day by hand: that wins
+ *     manual    HR set the day's status by hand: that wins
+ *     times     HR typed the arrival and departure (biometric or by hand):
+ *               they are used in place of the first and last call
  *     working   today's shift day, with calls so far (never judged yet)
  *     leave     approved leave covers the day and there were no calls
- *     half_day  first → last call shorter than `halfDayBelowHours`
- *     early_left  only set by hand: the person left before the shift ended
- *     late      first call later than shiftStart + lateAfterMinutes
- *               (only when shiftStart is set; no guessing)
+ *     half_day  arrival → departure (or first → last call) shorter than
+ *               `halfDayBelowHours`
+ *     late      arrival (or first call) more than `lateAfterMinutes` after the
+ *               person's shift starts (only when a shift is known; no guessing)
+ *     early_left  a typed departure more than `earlyLeftMinutes` before the
+ *               shift ends; a last call is never read as leaving
  *     present   calls, none of the above
  *     off       weekend or public holiday (Leave settings), no calls
  *     absent    a past working day with no calls, for the people
  *               `absentFor` covers: 'dialer_agents' = anyone who dialed in
  *               the 30 days before, 'everyone' = every active employee,
  *               'none' = nobody
+ *
+ *   A late arrival or early leaving can be marked excused (the sheet's
+ *   "Paid Late Arrival"): it stays on the record and is not cut from pay.
+ *   An off day or an absence can carry a kind (weekly off, holiday, no show).
+ *
+ *   Shifts (table `shifts`) are local start and end times. A person works the
+ *   latest shift given to them on or before the day, else the company's
+ *   default shift, else the old single `shiftStart` setting.
  */
 import type { LeaveSettings } from './settings.js';
 import { addDays } from '../lib/dates.js';
 
 export type AttendanceStatus = 'present' | 'late' | 'early_left' | 'half_day' | 'absent' | 'leave' | 'off' | 'working';
 export const MANUAL_STATUSES = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'] as const;
+export type ManualStatus = (typeof MANUAL_STATUSES)[number];
+
+/** What an off day or an absence was; the sheet's Weekly Off, Alternate Off, Extra Holiday, Office Trip, NCNS. */
+export const DAY_KINDS = { off: ['weekly', 'alternate', 'holiday', 'trip'], absent: ['ncns', 'informed'] } as const;
+export type DayKind = (typeof DAY_KINDS.off)[number] | (typeof DAY_KINDS.absent)[number];
+export const KIND_LABEL: Record<DayKind, string> = {
+  weekly: 'Weekly off',
+  alternate: 'Alternate off',
+  holiday: 'Holiday',
+  trip: 'Office trip',
+  ncns: 'No call, no show',
+  informed: 'Informed',
+};
+
+/** The kind, when it fits the status; otherwise none. */
+export function kindFor(status: string | null, kind: string | null | undefined): DayKind | null {
+  if (!kind) return null;
+  if (status === 'off' && (DAY_KINDS.off as readonly string[]).includes(kind)) return kind as DayKind;
+  if (status === 'absent' && (DAY_KINDS.absent as readonly string[]).includes(kind)) return kind as DayKind;
+  return null;
+}
 
 export interface AttendanceSettings {
   /** IANA zone the shift times are in */
   timeZone: string;
   /** HH:MM local; the shift-day boundary */
   dayStartsAt: string;
-  /** HH:MM local the shift starts; null = lateness is not judged */
+  /** HH:MM local the shift starts, for people with no shift of their own; null = their lateness is not judged */
   shiftStart: string | null;
+  /** late when more than this many minutes after the shift start (20 = late from the 21st minute) */
   lateAfterMinutes: number;
+  /** left early when the departure is more than this many minutes before the shift end */
+  earlyLeftMinutes: number;
   halfDayBelowHours: number;
   absentFor: 'dialer_agents' | 'everyone' | 'none';
 }
@@ -44,7 +80,8 @@ export const DEFAULT_ATTENDANCE: AttendanceSettings = {
   timeZone: 'Asia/Karachi',
   dayStartsAt: '12:00',
   shiftStart: null,
-  lateAfterMinutes: 15,
+  lateAfterMinutes: 20,
+  earlyLeftMinutes: 30,
   halfDayBelowHours: 4,
   absentFor: 'dialer_agents',
 };
@@ -91,6 +128,57 @@ export function dueAt(day: string, s: AttendanceSettings): Date | null {
   return zonedInstant(onNextDate ? addDays(day, 1) : day, s.shiftStart, s.timeZone);
 }
 
+/** A shift's local times. */
+export interface ShiftTimes {
+  start: string;
+  end: string | null;
+}
+
+/** A person's shift on one shift day, as instants. */
+export interface ShiftWindow {
+  start: Date | null;
+  end: Date | null;
+  /** the first call can be measured against the start (the shift begins inside the dialer's shift day) */
+  dialer: boolean;
+}
+
+/**
+ * The instants of a shift on `day`. A shift from the shifts table is dated
+ * the calendar day it begins (20:00 → 05:00 and 08:00 → 16:00 alike); with
+ * none, the old `shiftStart` setting applies and has no end.
+ */
+export function shiftWindow(day: string, shift: ShiftTimes | null, s: AttendanceSettings): ShiftWindow | null {
+  if (!shift) {
+    const start = dueAt(day, s);
+    return start ? { start, end: null, dialer: true } : null;
+  }
+  const start = zonedInstant(day, shift.start, s.timeZone);
+  const end = shift.end ? zonedInstant(shift.end > shift.start ? day : addDays(day, 1), shift.end, s.timeZone) : null;
+  return { start, end, dialer: shift.start >= s.dayStartsAt };
+}
+
+/**
+ * A typed clock time on shift day `day` as an instant. The same time exists
+ * on `day` and on the next date: the one nearest `near` (the shift start or
+ * end) is meant; with no shift, times before the day boundary are next-day.
+ */
+export function clockInstant(day: string, time: string, near: Date | null, s: Pick<AttendanceSettings, 'timeZone' | 'dayStartsAt'>): Date {
+  const a = zonedInstant(day, time, s.timeZone);
+  const b = zonedInstant(addDays(day, 1), time, s.timeZone);
+  if (!near) return time >= s.dayStartsAt ? a : b;
+  return Math.abs(a.getTime() - near.getTime()) <= Math.abs(b.getTime() - near.getTime()) ? a : b;
+}
+
+/** A typed departure: the first time the clock shows it after the arrival. */
+export function departureInstant(day: string, time: string, arrival: Date | null, near: Date | null, s: Pick<AttendanceSettings, 'timeZone' | 'dayStartsAt'>): Date {
+  if (!arrival) return clockInstant(day, time, near, s);
+  for (let n = 0; n < 2; n++) {
+    const at = zonedInstant(addDays(day, n), time, s.timeZone);
+    if (at > arrival) return at;
+  }
+  return zonedInstant(addDays(day, 2), time, s.timeZone);
+}
+
 export interface DayFacts {
   firstAt: Date | null;
   lastAt: Date | null;
@@ -103,7 +191,9 @@ export interface DayInput {
   /** today's shift day: still in progress */
   today: string;
   facts: DayFacts | null;
-  manual: { status: (typeof MANUAL_STATUSES)[number]; note: string | null } | null;
+  manual: { status: ManualStatus | null; note: string | null; arrivalAt?: Date | null; departureAt?: Date | null; excused?: boolean } | null;
+  /** the person's shift that day; absent = the old `shiftStart` setting */
+  shift?: ShiftWindow | null;
   onLeave: boolean;
   /** weekend or holiday */
   offDay: boolean;
@@ -113,29 +203,55 @@ export interface DayInput {
 
 export interface DayResult {
   status: AttendanceStatus | null;
+  /** minutes after the shift start, when over 0 and both are known */
   lateMinutes: number | null;
+  /** minutes a typed departure fell before the shift end, when over 0 */
+  earlyMinutes: number | null;
+  /** HR set the status or typed the times */
   manual: boolean;
+  /** an approved late arrival or early leaving: not cut from pay */
+  excused: boolean;
 }
 
 export function judgeDay(i: DayInput, s: AttendanceSettings): DayResult {
-  if (i.manual) return { status: i.manual.status, lateMinutes: null, manual: true };
-  const worked = !!i.facts && i.facts.calls > 0 && !!i.facts.firstAt;
-  if (i.day > i.today) return { status: null, lateMinutes: null, manual: false };
-  if (i.day === i.today) return { status: worked ? 'working' : null, lateMinutes: null, manual: false };
+  const m = i.manual;
+  const arrival = m?.arrivalAt ?? null;
+  const departure = m?.departureAt ?? null;
+  const dialed = !!i.facts && i.facts.calls > 0 && !!i.facts.firstAt;
+  const at = arrival ?? (dialed ? i.facts!.firstAt : null);
+  const shift = i.shift === undefined ? shiftWindow(i.day, null, s) : i.shift;
+
+  const minutes = (ms: number) => {
+    const n = Math.floor(ms / 60000);
+    return n > 0 ? n : null;
+  };
+  const lateMinutes = at && shift?.start && (arrival || shift.dialer) ? minutes(at.getTime() - shift.start.getTime()) : null;
+  const earlyMinutes = departure && shift?.end ? minutes(shift.end.getTime() - departure.getTime()) : null;
+  const done = (status: AttendanceStatus | null, measured = true): DayResult => ({
+    status,
+    lateMinutes: measured ? lateMinutes : null,
+    earlyMinutes: measured ? earlyMinutes : null,
+    manual: !!m,
+    excused: !!m?.excused && (status === 'late' || status === 'early_left'),
+  });
+
+  if (m?.status) return done(m.status);
+  const worked = !!at || !!departure;
+  if (i.day > i.today) return done(null, false);
+  // today's shift is judged once the person has left
+  if (i.day === i.today && !departure) return done(worked ? 'working' : null, false);
   if (!worked) {
-    if (i.onLeave) return { status: 'leave', lateMinutes: null, manual: false };
-    if (i.offDay) return { status: 'off', lateMinutes: null, manual: false };
-    return { status: i.expected ? 'absent' : null, lateMinutes: null, manual: false };
+    if (i.onLeave) return done('leave');
+    if (i.offDay) return done('off');
+    return done(i.expected ? 'absent' : null);
   }
-  const f = i.facts!;
-  const hours = f.lastAt && f.firstAt ? (f.lastAt.getTime() - f.firstAt.getTime()) / 3_600_000 : 0;
-  if (hours < s.halfDayBelowHours) return { status: 'half_day', lateMinutes: null, manual: false };
-  const due = dueAt(i.day, s);
-  if (due) {
-    const late = Math.floor((f.firstAt!.getTime() - due.getTime()) / 60000);
-    if (late > s.lateAfterMinutes) return { status: 'late', lateMinutes: late, manual: false };
-  }
-  return { status: 'present', lateMinutes: null, manual: false };
+  // a typed arrival with no departure says nothing about the hours
+  const out = departure ?? (arrival ? null : i.facts!.lastAt);
+  if (at && out && (out.getTime() - at.getTime()) / 3_600_000 < s.halfDayBelowHours) return done('half_day');
+  if (!arrival && !departure && !i.facts!.lastAt && 0 < s.halfDayBelowHours) return done('half_day');
+  if (lateMinutes !== null && lateMinutes > s.lateAfterMinutes) return done('late');
+  if (earlyMinutes !== null && earlyMinutes > s.earlyLeftMinutes) return done('early_left');
+  return done('present');
 }
 
 /** Weekend or public holiday under the Leave settings. */

@@ -1138,9 +1138,16 @@ export const attendanceDays = pgTable(
     lastAt: ts('last_at'),
     calls: integer('calls').notNull().default(0),
     talkSec: integer('talk_sec').notNull().default(0),
-    /** only on manual rows: the status HR set */
+    /** only on manual rows: the status HR set; null = work it out from the times */
     status: text('status'),
     note: text('note'),
+    /** only on manual rows: when the person came in and left (biometric or typed) */
+    arrivalAt: ts('arrival_at'),
+    departureAt: ts('departure_at'),
+    /** a late arrival or early leaving that was approved: shown, never cut from pay */
+    excused: boolean('excused').notNull().default(false),
+    /** off: 'weekly' | 'alternate' | 'holiday' | 'trip'; absent: 'ncns' | 'informed' */
+    kind: text('kind'),
     /** the accounts the system reported this under, e.g. 'ETC0959' */
     accounts: text('accounts'),
     createdBy: integer('created_by').references((): AnyPgColumn => users.id),
@@ -1151,6 +1158,45 @@ export const attendanceDays = pgTable(
     foreignKey({ name: 'attendance_employee_fk', columns: [t.companyId, t.sipId], foreignColumns: [employees.companyId, employees.sipId] }).onUpdate('cascade'),
     uniqueIndex('attendance_day_uq').on(t.companyId, t.sipId, t.day, t.source, t.context),
     index('attendance_day_idx').on(t.companyId, t.day),
+  ],
+);
+
+/** A named shift: local start and end time. A shift day is dated the day the shift begins. */
+export const shifts = pgTable(
+  'shifts',
+  {
+    id: serial('id').primaryKey(),
+    companyId: companyId(),
+    name: text('name').notNull(),
+    /** HH:MM local */
+    startsAt: text('starts_at').notNull(),
+    /** HH:MM local; at or before the start = the next calendar day */
+    endsAt: text('ends_at').notNull(),
+    /** the shift of everyone who has none of their own */
+    isDefault: boolean('is_default').notNull().default(false),
+    createdBy: integer('created_by').references((): AnyPgColumn => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('shifts_name_uq').on(t.companyId, sql`lower(${t.name})`)],
+);
+
+/** Which shift a person works from a day onward; the latest row on or before a day is in force. */
+export const employeeShifts = pgTable(
+  'employee_shifts',
+  {
+    id: serial('id').primaryKey(),
+    companyId: companyId(),
+    sipId: text('sip_id').notNull(),
+    shiftId: integer('shift_id')
+      .notNull()
+      .references((): AnyPgColumn => shifts.id, { onDelete: 'cascade' }),
+    fromDay: date('from_day', { mode: 'string' }).notNull(),
+    createdBy: integer('created_by').references((): AnyPgColumn => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({ name: 'employee_shifts_employee_fk', columns: [t.companyId, t.sipId], foreignColumns: [employees.companyId, employees.sipId] }).onUpdate('cascade'),
+    uniqueIndex('employee_shifts_uq').on(t.companyId, t.sipId, t.fromDay),
   ],
 );
 
@@ -1210,4 +1256,6 @@ export const TENANT_TABLES = [
   'apply_links',
   'candidate_documents',
   'perk_awards',
+  'shifts',
+  'employee_shifts',
 ] as const;

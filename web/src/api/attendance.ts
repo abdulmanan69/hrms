@@ -10,20 +10,70 @@ export interface AttendanceSettings {
   dayStartsAt: string;
   shiftStart: string | null;
   lateAfterMinutes: number;
+  earlyLeftMinutes: number;
   halfDayBelowHours: number;
   absentFor: 'dialer_agents' | 'everyone' | 'none';
+}
+
+/** What an off day or an absence was. */
+export type DayKind = 'weekly' | 'alternate' | 'holiday' | 'trip' | 'ncns' | 'informed';
+export const KINDS: Partial<Record<ManualStatus, DayKind[]>> = { off: ['weekly', 'alternate', 'holiday', 'trip'], absent: ['ncns', 'informed'] };
+export const KIND_LABEL: Record<DayKind, string> = {
+  weekly: 'Weekly off',
+  alternate: 'Alternate off',
+  holiday: 'Holiday',
+  trip: 'Office trip',
+  ncns: 'No call, no show',
+  informed: 'Informed',
+};
+
+export interface DayShift {
+  id: number | null;
+  name: string | null;
+  start: string;
+  end: string | null;
+}
+
+export interface Shift {
+  id: number;
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  isDefault: boolean;
+  /** people on it today */
+  people: number;
+}
+
+/** What HR sets on a day. Times are HH:MM local; status null = judge by the times. */
+export interface DayEntry {
+  status: ManualStatus | null;
+  arrival: string | null;
+  departure: string | null;
+  excused: boolean;
+  kind: DayKind | null;
+  note: string | null;
 }
 
 export interface PersonDay {
   day: string;
   status: AttendanceStatus | null;
   manual: boolean;
+  /** the status HR chose; null when the day is judged from the times or the dialer */
+  chosen: ManualStatus | null;
   note: string | null;
   firstAt: string | null;
   lastAt: string | null;
   calls: number;
   talkSec: number;
   lateMinutes: number | null;
+  earlyMinutes: number | null;
+  /** typed by HR */
+  arrivalAt: string | null;
+  departureAt: string | null;
+  /** an approved late arrival or early leaving: not cut from pay */
+  excused: boolean;
+  kind: DayKind | null;
+  shift: DayShift | null;
 }
 
 export interface Totals {
@@ -35,6 +85,7 @@ export interface Totals {
   leave: number;
   off: number;
   working: number;
+  excused: number;
   calls: number;
   talkSec: number;
 }
@@ -56,6 +107,13 @@ export interface Grid {
   data: GridRow[];
 }
 
+export interface DaySheet {
+  day: string;
+  today: string;
+  settings: AttendanceSettings;
+  data: { sipId: string; name: string; department: string | null; dateOfJoining: string; day: PersonDay }[];
+}
+
 export interface PersonMonth {
   month: string;
   person: { sipId: string; name: string; department: string | null };
@@ -68,8 +126,15 @@ export interface PersonMonth {
 export const attendanceApi = {
   grid: (q: { month: string; department?: number; q?: string }) => api<Grid>('/attendance', { query: q }),
   person: (sipId: string, month: string) => api<PersonMonth>(`/attendance/people/${encodeURIComponent(sipId)}`, { query: { month } }),
-  setDay: (sipId: string, day: string, body: { status: ManualStatus; note?: string | null }) =>
-    api(`/attendance/people/${encodeURIComponent(sipId)}/${day}`, { method: 'PUT', body }),
+  day: (q: { day: string; department?: number; q?: string }) => api<DaySheet>('/attendance/day', { query: q }),
+  setDay: (sipId: string, day: string, body: Partial<DayEntry>) => api(`/attendance/people/${encodeURIComponent(sipId)}/${day}`, { method: 'PUT', body }),
+  setDays: (days: ({ sipId: string; day: string } & DayEntry)[]) => api<{ ok: true; days: number; cleared: number; people: number }>('/attendance/days', { method: 'PUT', body: { days } }),
+  shifts: () => api<{ data: Shift[] }>('/attendance/shifts'),
+  addShift: (body: Omit<Shift, 'id' | 'people'>) => api<Shift>('/attendance/shifts', { method: 'POST', body }),
+  saveShift: (id: number, body: Omit<Shift, 'id' | 'people'>) => api<Shift>(`/attendance/shifts/${id}`, { method: 'PUT', body }),
+  removeShift: (id: number) => api(`/attendance/shifts/${id}`, { method: 'DELETE' }),
+  giveShift: (id: number, body: { from: string; sipIds?: string[]; departmentId?: number; everyone?: boolean }) =>
+    api<{ ok: true; people: number }>(`/attendance/shifts/${id}/people`, { method: 'POST', body }),
   clearDay: (sipId: string, day: string) => api(`/attendance/people/${encodeURIComponent(sipId)}/${day}`, { method: 'DELETE' }),
   settings: () => api<AttendanceSettings>('/attendance/settings'),
   saveSettings: (s: AttendanceSettings) => api<AttendanceSettings>('/attendance/settings', { method: 'PUT', body: s }),
@@ -121,6 +186,34 @@ export function hoursMinutes(sec: number): string {
 export function clock(iso: string | null, timeZone: string): string {
   if (!iso) return '—';
   return new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+}
+
+/** Local clock time for a time input, "21:42"; '' when there is none. */
+export function clockInput(iso: string | null, timeZone: string): string {
+  if (!iso) return '';
+  return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+}
+
+/** "7:50 PM – 5:00 AM" from a shift's HH:MM times. */
+export function shiftText(s: { start: string; end: string | null } | null): string {
+  if (!s) return 'No shift';
+  const t = (x: string) => {
+    const [h, m] = x.split(':').map(Number);
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  };
+  return s.end ? `${t(s.start)} – ${t(s.end)}` : `From ${t(s.start)}`;
+}
+
+/** The day as HR would type it again. */
+export function entryOf(d: PersonDay, timeZone: string): DayEntry {
+  return {
+    status: d.chosen,
+    arrival: clockInput(d.arrivalAt, timeZone) || null,
+    departure: clockInput(d.departureAt, timeZone) || null,
+    excused: d.excused,
+    kind: d.kind,
+    note: d.note,
+  };
 }
 
 /** first → last call span in seconds */

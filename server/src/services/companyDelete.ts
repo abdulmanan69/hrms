@@ -27,6 +27,8 @@ export const COMPANY_TABLES = [
   'audit_trail',
   'sessions',
   'attendance_days',
+  'employee_shifts',
+  'shifts',
   'perk_awards',
   'sales',
   'employee_metrics',

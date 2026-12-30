@@ -11,6 +11,7 @@ import { rootDb, runInCompany, type Tx } from '../db/client.js';
 import {
   applications,
   attendanceDays,
+  employeeShifts,
   candidateDocuments,
   candidates,
   communications,
@@ -121,6 +122,7 @@ export async function removeDemoFromCompany(companyId: number, actor: { userId: 
         await tx.delete(leaveLedger).where(inArray(leaveLedger.sipId, staff));
 
         await tx.delete(attendanceDays).where(inArray(attendanceDays.sipId, staff));
+        await tx.delete(employeeShifts).where(inArray(employeeShifts.sipId, staff));
         await tx.delete(perkAwards).where(inArray(perkAwards.sipId, staff));
         await tx.delete(sales).where(inArray(sales.sipId, staff));
         await tx.delete(employeeMetrics).where(inArray(employeeMetrics.sipId, staff));

@@ -1,18 +1,23 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SlidersHorizontal } from 'lucide-react';
+import { Clock, SlidersHorizontal } from 'lucide-react';
 import {
   attendanceApi,
   clock,
+  entryOf,
   hoursMinutes,
+  KIND_LABEL,
+  KINDS,
   MANUAL_STATUSES,
+  shiftText,
   spanSec,
   STATUS_CELL,
   STATUS_LABEL,
   STATUS_MARK,
   type AttendanceSettings,
   type AttendanceStatus,
+  type DayEntry,
   type Grid,
   type GridRow,
   type ManualStatus,
@@ -24,6 +29,8 @@ import { EmptyState, ErrorState, Field, FormError, ICON, Loading, Modal, PageHea
 import { useAuth } from '../../lib/auth';
 import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { date, month as monthText, relative } from '../../lib/format';
+import { DaySheetView } from './DaySheet';
+import { ShiftsModal } from './Shifts';
 
 const LEGEND: AttendanceStatus[] = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'];
 
@@ -36,25 +43,52 @@ export function Attendance() {
   const q = useDebounced(search, 250);
   const [editing, setEditing] = useState<{ row: GridRow; day: PersonDay } | null>(null);
   const [rules, setRules] = useState(false);
+  const [shiftsOpen, setShiftsOpen] = useState(false);
+  const [view, setView] = useState<'month' | 'day'>('month');
   const depts = useQuery({ queryKey: ['employees', 'org', 'departments'], queryFn: () => employeesApi.departments() });
   const grid = useQuery({
     queryKey: ['attendance', 'grid', ym, dept, q],
     queryFn: () => attendanceApi.grid({ month: ym, department: dept || undefined, q: q || undefined }),
+    enabled: view === 'month',
   });
 
   return (
     <div>
       <PageHeader
         eyebrow="Attendance"
-        title={monthText(ym)}
-        subtitle="Shift days from the dialer: first and last call, judged by the attendance rules"
+        title={view === 'month' ? monthText(ym) : 'Mark a day'}
+        subtitle={
+          view === 'month'
+            ? 'Every shift day, from the times HR types and the dialer, judged by the attendance rules'
+            : 'Type who came in and when. Days you leave empty stay with the dialer'
+        }
         actions={
           <>
-            <input type="month" className="input w-auto" value={ym} max={currentMonth()} onChange={(e) => e.target.value && setYm(e.target.value)} aria-label="Month" />
+            <div className="inline-flex rounded-lg border border-line p-0.5" role="tablist" aria-label="View">
+              {(['month', 'day'] as const).map((v) => (
+                <button
+                  key={v}
+                  role="tab"
+                  aria-selected={view === v}
+                  className={`h-8 rounded-md px-3 text-sm ${view === v ? 'bg-raised font-medium text-ink' : 'text-ink-2 hover:text-ink'}`}
+                  onClick={() => setView(v)}
+                >
+                  {v === 'month' ? 'Month' : 'Day'}
+                </button>
+              ))}
+            </div>
+            {view === 'month' && (
+              <input type="month" className="input w-auto" value={ym} max={currentMonth()} onChange={(e) => e.target.value && setYm(e.target.value)} aria-label="Month" />
+            )}
             {manage && (
-              <button className="btn-secondary" onClick={() => setRules(true)}>
-                <SlidersHorizontal {...ICON} className="text-ink-3" /> Rules
-              </button>
+              <>
+                <button className="btn-secondary" onClick={() => setShiftsOpen(true)}>
+                  <Clock {...ICON} className="text-ink-3" /> Shifts
+                </button>
+                <button className="btn-secondary" onClick={() => setRules(true)}>
+                  <SlidersHorizontal {...ICON} className="text-ink-3" /> Rules
+                </button>
+              </>
             )}
           </>
         }
@@ -70,10 +104,12 @@ export function Attendance() {
             </option>
           ))}
         </select>
-        <Legend />
+        {view === 'month' && <Legend />}
       </div>
 
-      {grid.isLoading ? (
+      {view === 'day' ? (
+        <DaySheetView manage={manage} department={dept || undefined} q={q || undefined} />
+      ) : grid.isLoading ? (
         <Loading />
       ) : grid.error ? (
         <ErrorState message={grid.error.message} onRetry={() => grid.refetch()} />
@@ -83,6 +119,7 @@ export function Attendance() {
 
       {editing && grid.data && <DayModal row={editing.row} day={editing.day} settings={grid.data.settings} onClose={() => setEditing(null)} />}
       {rules && <RulesModal onClose={() => setRules(false)} />}
+      {shiftsOpen && <ShiftsModal onClose={() => setShiftsOpen(false)} />}
     </div>
   );
 }
@@ -120,14 +157,14 @@ function GridView({ g, manage, onEdit }: { g: Grid; manage: boolean; onEdit: (ro
     <>
       <div className="mb-6 grid grid-cols-2 gap-4 xl:grid-cols-4">
         <Stat label="Days present" value={totals.present} note={`${totals.people} people`} />
-        <Stat label="Late" value={totals.late} note={g.settings.shiftStart ? `After ${g.settings.shiftStart} + ${g.settings.lateAfterMinutes} min` : 'No shift start set'} />
-        <Stat label="Half days" value={totals.half} note={`Under ${g.settings.halfDayBelowHours} hours on the dialer`} />
+        <Stat label="Late" value={totals.late} note={`More than ${g.settings.lateAfterMinutes} min after the shift starts`} />
+        <Stat label="Half days" value={totals.half} note={`Under ${g.settings.halfDayBelowHours} hours at work`} />
         <Stat label="Absent" value={totals.absent} note={g.lastSync ? `Dialer data ${relative(g.lastSync)}` : 'No dialer data yet'} />
       </div>
 
       {noData && (
         <div className="card mb-6 px-5 py-4 text-sm text-ink-2">
-          No dialer activity has arrived yet. The QA platform sends each agent's first and last call every hour; days fill in from then.
+          No dialer activity has arrived yet. Mark each day in the Day view; agents' first and last call fill in when the dialer is connected.
         </div>
       )}
 
@@ -184,7 +221,7 @@ function GridView({ g, manage, onEdit }: { g: Grid; manage: boolean; onEdit: (ro
 
 function Cell({ d, tz, onClick }: { d: PersonDay; tz: string; onClick?: () => void }) {
   const title = d.status
-    ? `${date(d.day, true)}: ${STATUS_LABEL[d.status]}${d.calls ? `, ${clock(d.firstAt, tz)} – ${clock(d.lastAt, tz)}, ${d.calls} calls` : ''}${d.lateMinutes ? `, ${d.lateMinutes} min late` : ''}${d.manual ? ', set by HR' : ''}${d.note ? ` (${d.note})` : ''}`
+    ? `${date(d.day, true)}: ${STATUS_LABEL[d.status]}${d.kind ? `, ${KIND_LABEL[d.kind].toLowerCase()}` : ''}${d.excused ? ', approved' : ''}${d.arrivalAt ? `, in ${clock(d.arrivalAt, tz)}${d.departureAt ? `, out ${clock(d.departureAt, tz)}` : ''}` : ''}${d.calls ? `, calls ${clock(d.firstAt, tz)} – ${clock(d.lastAt, tz)} (${d.calls})` : ''}${d.lateMinutes ? `, ${d.lateMinutes} min late` : ''}${d.earlyMinutes ? `, left ${d.earlyMinutes} min early` : ''}${d.manual ? ', set by HR' : ''}${d.note ? ` (${d.note})` : ''}`
     : date(d.day, true);
   const cls = d.status ? STATUS_CELL[d.status] : 'text-ink-3';
   const inner = (
@@ -206,8 +243,12 @@ function Cell({ d, tz, onClick }: { d: PersonDay; tz: string; onClick?: () => vo
 
 function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDay; settings: AttendanceSettings; onClose: () => void }) {
   const qc = useQueryClient();
-  const [status, setStatus] = useState<ManualStatus>(day.manual && day.status && day.status !== 'working' ? day.status : 'present');
-  const [note, setNote] = useState(day.note ?? '');
+  const [e, setE] = useState<DayEntry>(() => entryOf(day, settings.timeZone));
+  const set = (patch: Partial<DayEntry>) => setE((x) => ({ ...x, ...patch }));
+  const note = e.note ?? '';
+  const kinds = e.status ? KINDS[e.status] : undefined;
+  const canExcuse = e.status === 'late' || e.status === 'early_left' || (e.status === null && !!(e.arrival || e.departure));
+  const empty = !e.status && !e.arrival && !e.departure;
   const noteSaver = useSaveToList('attendanceNotes');
   const done = (msg: string) => {
     qc.invalidateQueries({ queryKey: ['attendance'] });
@@ -215,7 +256,7 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
     onClose();
   };
   const save = useMutation({
-    mutationFn: () => attendanceApi.setDay(row.sipId, day.day, { status, note: note.trim() || null }),
+    mutationFn: () => attendanceApi.setDay(row.sipId, day.day, { ...e, excused: canExcuse && e.excused, kind: kinds?.includes(e.kind!) ? e.kind : null, note: note.trim() || null }),
     onSuccess: () => {
       noteSaver.commit(note);
       done('Day saved');
@@ -228,11 +269,11 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
       open
       onClose={onClose}
       title={`${row.name}, ${date(day.day)}`}
-      description={
+      description={`Shift: ${shiftText(day.shift)}. ${
         day.calls > 0
           ? `Dialer: ${clock(day.firstAt, settings.timeZone)} – ${clock(day.lastAt, settings.timeZone)} (${hoursMinutes(spanSec(day))}), ${day.calls} calls, ${hoursMinutes(day.talkSec)} talk`
           : 'No dialer activity on this shift day'
-      }
+      }`}
       footer={
         <>
           {day.manual && (
@@ -243,15 +284,24 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
           <button className="btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>
+          <button className="btn-primary" onClick={() => save.mutate()} disabled={save.isPending || empty}>
             Save
           </button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Status">
-          <select className="input" value={status} onChange={(e) => setStatus(e.target.value as ManualStatus)}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Came in">
+            <input type="time" className="input" value={e.arrival ?? ''} onChange={(ev) => set({ arrival: ev.target.value || null })} />
+          </Field>
+          <Field label="Left">
+            <input type="time" className="input" value={e.departure ?? ''} onChange={(ev) => set({ departure: ev.target.value || null })} />
+          </Field>
+        </div>
+        <Field label="Status" hint={e.status === null ? 'Late, left early and half day are worked out from the times and the shift' : undefined}>
+          <select className="input" value={e.status ?? ''} onChange={(ev) => set({ status: (ev.target.value || null) as ManualStatus | null })}>
+            <option value="">By the times</option>
             {MANUAL_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {STATUS_LABEL[s]}
@@ -259,15 +309,36 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
             ))}
           </select>
         </Field>
+        {kinds && (
+          <Field label={e.status === 'off' ? 'Kind of off day' : 'Kind of absence'}>
+            <select className="input" value={e.kind && kinds.includes(e.kind) ? e.kind : ''} onChange={(ev) => set({ kind: (ev.target.value || null) as DayEntry['kind'] })}>
+              <option value="">Not said</option>
+              {kinds.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {canExcuse && (
+          <label className="flex items-start gap-3 text-sm">
+            <input type="checkbox" className="mt-1" checked={e.excused} onChange={(ev) => set({ excused: ev.target.checked })} />
+            <span>
+              Approved
+              <span className="block text-xs text-ink-3">A late arrival or early leaving that was approved stays on the record and is not cut from pay</span>
+            </span>
+          </label>
+        )}
         <PickOrType
           list="attendanceNotes"
           label="Note"
-          hint="Why the day differs from the dialer"
+          hint="The reason, and who approved it"
           placeholder="No note"
           otherPlaceholder="Type the note"
           maxLength={300}
           value={note}
-          onChange={setNote}
+          onChange={(v) => set({ note: v })}
           saver={noteSaver}
         />
         <FormError message={(save.error ?? clear.error)?.message} />
@@ -318,13 +389,13 @@ function RulesModal({ onClose }: { onClose: () => void }) {
           <Field label="Time zone">
             <input className="input" value={v.timeZone} onChange={(e) => set({ timeZone: e.target.value })} />
           </Field>
-          <Field label="Shift starts at" hint="Leave empty to not judge lateness">
-            <input type="time" className="input" value={v.shiftStart ?? ''} onChange={(e) => set({ shiftStart: e.target.value || null })} />
-          </Field>
-          <Field label="Late after, minutes">
+          <Field label="Late after, minutes" hint="20 means late from the 21st minute">
             <input type="number" min={0} max={240} className="input" value={v.lateAfterMinutes} onChange={(e) => set({ lateAfterMinutes: Number(e.target.value) })} />
           </Field>
-          <Field label="Half day below, hours" hint="First to last call">
+          <Field label="Left early before, minutes" hint="Before the shift ends, from the time typed">
+            <input type="number" min={0} max={600} className="input" value={v.earlyLeftMinutes} onChange={(e) => set({ earlyLeftMinutes: Number(e.target.value) })} />
+          </Field>
+          <Field label="Half day below, hours" hint="Arrival to departure, or first to last call">
             <input type="number" min={0} max={24} step={0.5} className="input" value={v.halfDayBelowHours} onChange={(e) => set({ halfDayBelowHours: Number(e.target.value) })} />
           </Field>
           <Field label="Mark absent">
@@ -334,7 +405,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
               <option value="none">Nobody</option>
             </select>
           </Field>
-          <p className="text-xs text-ink-3 sm:col-span-2">Weekends and public holidays come from the Leave settings. Approved leave shows as leave.</p>
+          <p className="text-xs text-ink-3 sm:col-span-2">Shift times are under Shifts. Weekends and public holidays come from the Leave settings. Approved leave shows as leave.</p>
           <div className="sm:col-span-2">
             <FormError message={save.error?.message} />
           </div>
