@@ -51,6 +51,7 @@ export interface NewEmployee {
   departmentId?: number | null;
   designationId?: number | null;
   managerSipId?: string | null;
+  sittingPlan?: string | null;
   employmentStatus?: EmploymentStatus;
   dateOfJoining: string;
   bankName?: string | null;
@@ -100,6 +101,7 @@ export async function createEmployee(
       departmentId: input.departmentId ?? null,
       designationId: input.designationId ?? null,
       managerSipId: input.managerSipId || null,
+      sittingPlan: input.sittingPlan ?? null,
       employmentStatus: input.employmentStatus ?? 'probation',
       dateOfJoining: input.dateOfJoining,
       status: 'pending',

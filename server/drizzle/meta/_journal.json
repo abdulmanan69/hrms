@@ -155,6 +155,13 @@
       "when": 1798700400000,
       "tag": "0021_attendance-shifts",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798704000000,
+      "tag": "0022_attendance-sheet-rules",
+      "breakpoints": true
     }
   ]
 }

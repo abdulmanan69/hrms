@@ -30,12 +30,18 @@
  *   "Paid Late Arrival"): it stays on the record and is not cut from pay.
  *   An off day or an absence can carry a kind (weekly off, holiday, no show).
  *
+ *   Each day a person came in carries the sheet's punctuality score: 5 when
+ *   under `fullScoreBelowMinutes` late, 4 up to `lateAfterMinutes`, 0 beyond.
+ *
+ *   The sandwich rule (`sandwich`, off unless HR turns it on): off days and
+ *   holidays that lie between two absences count as absent too.
+ *
  *   Shifts (table `shifts`) are local start and end times. A person works the
  *   latest shift given to them on or before the day, else the company's
  *   default shift, else the old single `shiftStart` setting.
  */
 import type { LeaveSettings } from './settings.js';
-import { addDays } from '../lib/dates.js';
+import { addDays, weekendOn } from '../lib/dates.js';
 
 export type AttendanceStatus = 'present' | 'late' | 'early_left' | 'half_day' | 'absent' | 'leave' | 'off' | 'working';
 export const MANUAL_STATUSES = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'] as const;
@@ -74,6 +80,12 @@ export interface AttendanceSettings {
   earlyLeftMinutes: number;
   halfDayBelowHours: number;
   absentFor: 'dialer_agents' | 'everyone' | 'none';
+  /** the day scores 5 when the person is fewer than this many minutes late, 4 up to `lateAfterMinutes`, then 0 */
+  fullScoreBelowMinutes: number;
+  /** off days and holidays between two absences count as absent */
+  sandwich: boolean;
+  /** approved late arrivals and early leavings a person may have in a month before it is flagged; 0 = no limit */
+  excusedPerMonth: number;
 }
 
 export const DEFAULT_ATTENDANCE: AttendanceSettings = {
@@ -84,6 +96,9 @@ export const DEFAULT_ATTENDANCE: AttendanceSettings = {
   earlyLeftMinutes: 30,
   halfDayBelowHours: 4,
   absentFor: 'dialer_agents',
+  fullScoreBelowMinutes: 15,
+  sandwich: false,
+  excusedPerMonth: 2,
 };
 
 /** Offset of `tz` from UTC at instant `at`, in minutes (Asia/Karachi → 300). */
@@ -211,7 +226,12 @@ export interface DayResult {
   manual: boolean;
   /** an approved late arrival or early leaving: not cut from pay */
   excused: boolean;
+  /** punctuality marks for a day the person came in: 5, 4 or 0; null when there is nothing to measure */
+  score: number | null;
 }
+
+/** The sheet's grade for a day's score. */
+export const gradeOf = (score: number | null): 'A' | 'B' | 'U' | null => (score === null ? null : score >= 5 ? 'A' : score >= 4 ? 'B' : 'U');
 
 export function judgeDay(i: DayInput, s: AttendanceSettings): DayResult {
   const m = i.manual;
@@ -225,14 +245,23 @@ export function judgeDay(i: DayInput, s: AttendanceSettings): DayResult {
     const n = Math.floor(ms / 60000);
     return n > 0 ? n : null;
   };
-  const lateMinutes = at && shift?.start && (arrival || shift.dialer) ? minutes(at.getTime() - shift.start.getTime()) : null;
+  const measured = !!at && !!shift?.start && (!!arrival || shift.dialer);
+  const lateMinutes = measured ? minutes(at!.getTime() - shift!.start!.getTime()) : null;
+  const CAME: (AttendanceStatus | null)[] = ['present', 'late', 'early_left', 'half_day'];
+  const scoreOf = (status: AttendanceStatus | null): number | null => {
+    if (!CAME.includes(status)) return null;
+    if (!measured) return status === 'late' ? 0 : null;
+    const late = lateMinutes ?? 0;
+    return late > s.lateAfterMinutes ? 0 : late >= s.fullScoreBelowMinutes ? 4 : 5;
+  };
   const earlyMinutes = departure && shift?.end ? minutes(shift.end.getTime() - departure.getTime()) : null;
-  const done = (status: AttendanceStatus | null, measured = true): DayResult => ({
+  const done = (status: AttendanceStatus | null, show = true): DayResult => ({
     status,
-    lateMinutes: measured ? lateMinutes : null,
-    earlyMinutes: measured ? earlyMinutes : null,
+    lateMinutes: show ? lateMinutes : null,
+    earlyMinutes: show ? earlyMinutes : null,
     manual: !!m,
     excused: !!m?.excused && (status === 'late' || status === 'early_left'),
+    score: scoreOf(status),
   });
 
   if (m?.status) return done(m.status);
@@ -254,10 +283,37 @@ export function judgeDay(i: DayInput, s: AttendanceSettings): DayResult {
   return done('present');
 }
 
-/** Weekend or public holiday under the Leave settings. */
+/** Weekend or public holiday under the Leave settings; the weekend is the one in force on that date. */
 export function isOffDay(day: string, leave: LeaveSettings): boolean {
+  return offKindOf(day, leave) !== null;
+}
+
+/** What makes `day` an off day: a public holiday, the weekend, or nothing. */
+export function offKindOf(day: string, leave: LeaveSettings): 'holiday' | 'weekly' | null {
+  if (leave.holidays.includes(day)) return 'holiday';
   const dow = new Date(day + 'T00:00:00Z').getUTCDay();
-  return leave.weekendDays.includes(dow) || leave.holidays.includes(day);
+  return weekendOn(leave, day).includes(dow) ? 'weekly' : null;
+}
+
+/**
+ * The sandwich rule on one person's consecutive days: a run of off days the
+ * rules gave (never ones HR marked) with an absence right before and right
+ * after becomes absent. Returns the indexes it changed.
+ */
+export function sandwiched(days: { status: AttendanceStatus | null; manual: boolean }[]): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i < days.length) {
+    if (days[i].status !== 'off' || days[i].manual) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < days.length && days[j].status === 'off' && !days[j].manual) j++;
+    if (i > 0 && j < days.length && days[i - 1].status === 'absent' && days[j].status === 'absent') for (let k = i; k < j; k++) out.push(k);
+    i = j;
+  }
+  return out;
 }
 
 /** Merge several sources' facts for one person-day (two dialers, two accounts). */

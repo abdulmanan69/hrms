@@ -385,6 +385,7 @@ function Details({ emp }: { emp: EmployeeDetail }) {
                     </span>
                   ) : null,
                 },
+                { label: 'Sitting plan', value: emp.sittingPlan },
                 { label: 'Employment status', value: <StatusTag value={emp.employmentStatus} /> },
                 { label: 'Joining date', value: date(emp.dateOfJoining) },
                 { label: 'Status', value: <StatusTag value={emp.status} text={statusText(emp.status)} /> },

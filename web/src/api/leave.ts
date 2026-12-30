@@ -89,6 +89,10 @@ export type LeaveTypeInput = Omit<LeaveType, 'id' | 'applicationCount' | 'ledger
 export interface LeaveSettings {
   weekendDays: number[];
   holidays: string[];
+  /** what each holiday is, by date */
+  holidayNames?: Record<string, string>;
+  /** the weekend as it was earlier: up to and including `until` */
+  weekendHistory?: { until: string; days: number[] }[];
 }
 
 export interface Quote {

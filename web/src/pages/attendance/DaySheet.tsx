@@ -6,6 +6,7 @@ import {
   attendanceApi,
   clock,
   entryOf,
+  gradeOf,
   KIND_LABEL,
   KINDS,
   MANUAL_STATUSES,
@@ -16,6 +17,8 @@ import {
   type DayKind,
   type DaySheet,
   type ManualStatus,
+  type PeopleFilter,
+  type Choices,
 } from '../../api/attendance';
 import { EmptyState, ErrorState, FormError, ICON, Loading, toast } from '../../components/ui';
 import { date } from '../../lib/format';
@@ -30,7 +33,7 @@ function shiftDate(day: string, n: number): string {
 }
 
 const same = (a: DayEntry, b: DayEntry) =>
-  a.status === b.status && a.arrival === b.arrival && a.departure === b.departure && a.excused === b.excused && a.kind === b.kind && (a.note ?? '') === (b.note ?? '');
+  a.status === b.status && a.arrival === b.arrival && a.departure === b.departure && a.excused === b.excused && a.kind === b.kind && a.leaveTypeId === b.leaveTypeId && (a.note ?? '') === (b.note ?? '');
 
 /** What "mark the rest" can set on everyone still empty. */
 const FILLS: { label: string; entry: Partial<DayEntry> }[] = [
@@ -45,17 +48,21 @@ const FILLS: { label: string; entry: Partial<DayEntry> }[] = [
  * per person with the time they came in and left. The status is worked out
  * from the times and the person's shift unless HR chooses one.
  */
-export function DaySheetView({ manage, department, q }: { manage: boolean; department?: number; q?: string }) {
+export function DaySheetView({ manage, filter, onChoices }: { manage: boolean; filter: PeopleFilter; onChoices?: (c: Choices) => void }) {
   const qc = useQueryClient();
   const [day, setDay] = useState<string | null>(null);
   const [edits, setEdits] = useState<Record<string, DayEntry>>({});
   const sheet = useQuery({
-    queryKey: ['attendance', 'day', day, department, q],
-    queryFn: () => attendanceApi.day({ day: day ?? '', department, q }),
+    queryKey: ['attendance', 'day', day, filter],
+    queryFn: () => attendanceApi.day({ day: day ?? '', ...filter }),
   });
   const data = sheet.data;
   const shown = day ?? data?.day ?? null;
   const tz = data?.settings.timeZone ?? 'Asia/Karachi';
+
+  useEffect(() => {
+    if (data) onChoices?.({ leads: data.leads, sittings: data.sittings });
+  }, [data, onChoices]);
 
   // typed rows belong to one day
   useEffect(() => setEdits({}), [shown]);
@@ -86,6 +93,7 @@ export function DaySheetView({ manage, department, q }: { manage: boolean; depar
     // a kind or an approval that no longer fits the status goes with it
     if (!(next.status && KINDS[next.status]?.includes(next.kind as DayKind))) next.kind = null;
     if (!(next.status === null || next.status === 'late' || next.status === 'early_left')) next.excused = false;
+    if (next.status !== 'leave') next.leaveTypeId = null;
     setEdits((e) => ({ ...e, [r.sipId]: next }));
   };
   const isEmpty = (r: Row) => {
@@ -96,11 +104,12 @@ export function DaySheetView({ manage, department, q }: { manage: boolean; depar
   const fill = (f: Partial<DayEntry>) => {
     setEdits((e) => {
       const next = { ...e };
-      for (const r of emptyRows) next[r.sipId] = { ...saved[r.sipId], excused: false, kind: null, ...f };
+      for (const r of emptyRows) next[r.sipId] = { ...saved[r.sipId], excused: false, kind: null, leaveTypeId: null, ...f };
       return next;
     });
   };
   const future = shown >= data.today;
+  const limit = data.settings.excusedPerMonth;
 
   return (
     <>
@@ -177,6 +186,9 @@ export function DaySheetView({ manage, department, q }: { manage: boolean; depar
                         {r.sipId}
                         {r.department ? ` · ${r.department}` : ''}
                       </span>
+                      {(r.managerName || r.sittingPlan) && (
+                        <span className="block text-[11px] text-ink-3">{[r.managerName ? `Reports to ${r.managerName}` : '', r.sittingPlan ?? ''].filter(Boolean).join(' · ')}</span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap border-b border-line px-3 py-2 text-xs text-ink-2">
                       {d.shift?.name && <span className="block text-ink">{d.shift.name}</span>}
@@ -210,6 +222,21 @@ export function DaySheetView({ manage, department, q }: { manage: boolean; depar
                             </option>
                           ))}
                         </select>
+                      ) : e.status === 'leave' ? (
+                        <select
+                          className="input h-9 w-[170px]"
+                          value={e.leaveTypeId ?? ''}
+                          disabled={!manage}
+                          onChange={(ev) => set(r, { leaveTypeId: ev.target.value ? Number(ev.target.value) : null })}
+                          aria-label={`${r.name} kind of leave`}
+                        >
+                          <option value="">Not said</option>
+                          {data.leaveTypes.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
                       ) : canExcuse ? (
                         <label className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-ink-2" title="An approved late arrival or early leaving is not cut from pay">
                           <input type="checkbox" checked={e.excused} disabled={!manage} onChange={(ev) => set(r, { excused: ev.target.checked })} />
@@ -231,11 +258,27 @@ export function DaySheetView({ manage, department, q }: { manage: boolean; depar
                             {STATUS_LABEL[d.status]}
                             {d.excused ? ', approved' : ''}
                           </span>
-                          {(d.kind || d.lateMinutes || d.earlyMinutes) && (
-                            <span className="mt-1 block text-[11px] text-ink-3">
-                              {[d.kind ? KIND_LABEL[d.kind] : '', d.lateMinutes ? `${d.lateMinutes} min late` : '', d.earlyMinutes ? `left ${d.earlyMinutes} min early` : ''].filter(Boolean).join(', ')}
-                            </span>
-                          )}
+                          {(() => {
+                            const said = [
+                              d.sandwich ? 'Off day between absences' : '',
+                              d.leaveType ?? '',
+                              d.holidayName ?? (d.kind ? KIND_LABEL[d.kind] : ''),
+                              d.lateMinutes ? `${d.lateMinutes} min late` : '',
+                              d.earlyMinutes ? `left ${d.earlyMinutes} min early` : '',
+                              d.score !== null ? `score ${d.score} (${gradeOf(d.score)})` : '',
+                            ].filter(Boolean);
+                            const over = d.excusedNo !== null && limit > 0 && d.excusedNo > limit;
+                            return (
+                              <>
+                                {said.length > 0 && <span className="mt-1 block text-[11px] text-ink-3">{said.join(', ')}</span>}
+                                {over && (
+                                  <span className="mt-1 block text-[11px] text-warn">
+                                    Approval no. {d.excusedNo} this month, the limit is {limit}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                         </>
                       ) : (
                         <span className="text-ink-3">—</span>

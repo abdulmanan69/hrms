@@ -29,6 +29,7 @@ type FormState = Record<
   | 'departmentId'
   | 'designationId'
   | 'managerSipId'
+  | 'sittingPlan'
   | 'employmentStatus'
   | 'dateOfJoining'
   | 'bankName'
@@ -57,6 +58,7 @@ const EMPTY: FormState = {
   departmentId: '',
   designationId: '',
   managerSipId: '',
+  sittingPlan: '',
   employmentStatus: 'probation',
   dateOfJoining: todayISO(),
   bankName: '',
@@ -87,6 +89,7 @@ function fromEmployee(e: EmployeeDetail): FormState {
     departmentId: s(e.departmentId),
     designationId: s(e.designationId),
     managerSipId: s(e.managerSipId),
+    sittingPlan: s(e.sittingPlan),
     employmentStatus: e.employmentStatus,
     dateOfJoining: e.dateOfJoining,
     bankName: s(e.bankName),
@@ -114,6 +117,7 @@ function toInput(f: FormState, includeSensitive: boolean): EmployeeInput {
     departmentId: f.departmentId ? Number(f.departmentId) : null,
     designationId: f.designationId ? Number(f.designationId) : null,
     managerSipId: t(f.managerSipId),
+    sittingPlan: t(f.sittingPlan),
     employmentStatus: f.employmentStatus as EmploymentStatus,
     dateOfJoining: f.dateOfJoining,
     remarks: t(f.remarks),
@@ -389,6 +393,9 @@ function FormBody({ existing }: { existing?: EmployeeDetail }) {
                   </option>
                 ))}
               </select>
+            </Field>
+            <Field label="Sitting plan" error={err('sittingPlan')} hint="Floor or room, e.g. Basement">
+              <input className="input" maxLength={60} {...bind('sittingPlan')} />
             </Field>
             <Field label="Employment status" required error={err('employmentStatus')}>
               <select className="input" {...bind('employmentStatus')}>

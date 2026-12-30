@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, SlidersHorizontal } from 'lucide-react';
+import { Clock, SlidersHorizontal, Upload } from 'lucide-react';
 import {
   attendanceApi,
   clock,
@@ -31,6 +31,8 @@ import { PickOrType, useSaveToList } from '../../components/PickOrType';
 import { date, month as monthText, relative } from '../../lib/format';
 import { DaySheetView } from './DaySheet';
 import { ShiftsModal } from './Shifts';
+import { SheetImportModal } from './SheetImport';
+import { leaveApi } from '../../api/leave';
 
 const LEGEND: AttendanceStatus[] = ['present', 'late', 'early_left', 'half_day', 'absent', 'leave', 'off'];
 
@@ -39,18 +41,28 @@ export function Attendance() {
   const manage = can('attendance.manage');
   const [ym, setYm] = useState(currentMonth());
   const [dept, setDept] = useState<number | ''>('');
+  const [lead, setLead] = useState('');
+  const [sitting, setSitting] = useState('');
+  const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState('');
   const q = useDebounced(search, 250);
   const [editing, setEditing] = useState<{ row: GridRow; day: PersonDay } | null>(null);
   const [rules, setRules] = useState(false);
   const [shiftsOpen, setShiftsOpen] = useState(false);
   const [view, setView] = useState<'month' | 'day'>('month');
+  const filter = useMemo(() => ({ department: dept || undefined, q: q || undefined, lead: lead || undefined, sitting: sitting || undefined }), [dept, q, lead, sitting]);
+  // the team leads and sitting plans to filter by come with either view; kept so the selects do not empty while loading
+  const [choices, setChoices] = useState<{ leads: { sipId: string; name: string }[]; sittings: string[] }>({ leads: [], sittings: [] });
   const depts = useQuery({ queryKey: ['employees', 'org', 'departments'], queryFn: () => employeesApi.departments() });
   const grid = useQuery({
-    queryKey: ['attendance', 'grid', ym, dept, q],
-    queryFn: () => attendanceApi.grid({ month: ym, department: dept || undefined, q: q || undefined }),
+    queryKey: ['attendance', 'grid', ym, dept, q, lead, sitting],
+    queryFn: () => attendanceApi.grid({ month: ym, ...filter }),
     enabled: view === 'month',
   });
+
+  useEffect(() => {
+    if (grid.data) setChoices({ leads: grid.data.leads, sittings: grid.data.sittings });
+  }, [grid.data]);
 
   return (
     <div>
@@ -82,6 +94,9 @@ export function Attendance() {
             )}
             {manage && (
               <>
+                <button className="btn-secondary" onClick={() => setImporting(true)}>
+                  <Upload {...ICON} className="text-ink-3" /> Import
+                </button>
                 <button className="btn-secondary" onClick={() => setShiftsOpen(true)}>
                   <Clock {...ICON} className="text-ink-3" /> Shifts
                 </button>
@@ -104,11 +119,31 @@ export function Attendance() {
             </option>
           ))}
         </select>
+        {choices.leads.length > 0 && (
+          <select className="input w-auto" value={lead} onChange={(e) => setLead(e.target.value)} aria-label="Team lead">
+            <option value="">All team leads</option>
+            {choices.leads.map((l) => (
+              <option key={l.sipId} value={l.sipId}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {choices.sittings.length > 0 && (
+          <select className="input w-auto" value={sitting} onChange={(e) => setSitting(e.target.value)} aria-label="Sitting plan">
+            <option value="">All sitting plans</option>
+            {choices.sittings.map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        )}
         {view === 'month' && <Legend />}
       </div>
 
       {view === 'day' ? (
-        <DaySheetView manage={manage} department={dept || undefined} q={q || undefined} />
+        <DaySheetView manage={manage} filter={filter} onChoices={setChoices} />
       ) : grid.isLoading ? (
         <Loading />
       ) : grid.error ? (
@@ -120,6 +155,7 @@ export function Attendance() {
       {editing && grid.data && <DayModal row={editing.row} day={editing.day} settings={grid.data.settings} onClose={() => setEditing(null)} />}
       {rules && <RulesModal onClose={() => setRules(false)} />}
       {shiftsOpen && <ShiftsModal onClose={() => setShiftsOpen(false)} />}
+      {importing && <SheetImportModal onClose={() => setImporting(false)} />}
     </div>
   );
 }
@@ -185,6 +221,9 @@ function GridView({ g, manage, onEdit }: { g: Grid; manage: boolean; onEdit: (ro
               <th className="num border-b border-line px-3 py-2.5 text-right font-normal text-ink-3">P</th>
               <th className="num border-b border-line px-3 py-2.5 text-right font-normal text-ink-3">L</th>
               <th className="num border-b border-line px-3 py-2.5 text-right font-normal text-ink-3">A</th>
+              <th className="num border-b border-line px-3 py-2.5 text-right font-normal text-ink-3" title="Average punctuality score: 5 on time, 4 a little late, 0 late">
+                Score
+              </th>
               <th className="num border-b border-line px-3 py-2.5 pr-4 text-right font-normal text-ink-3">Talk</th>
             </tr>
           </thead>
@@ -205,6 +244,7 @@ function GridView({ g, manage, onEdit }: { g: Grid; manage: boolean; onEdit: (ro
                 <td className="num border-b border-line px-3 text-right group-hover:bg-raised">{r.totals.present + r.totals.late}</td>
                 <td className="num border-b border-line px-3 text-right text-warn group-hover:bg-raised">{r.totals.late || ''}</td>
                 <td className="num border-b border-line px-3 text-right text-bad group-hover:bg-raised">{r.totals.absent || ''}</td>
+                <td className="num border-b border-line px-3 text-right text-ink-2 group-hover:bg-raised">{r.totals.scoreDays ? (r.totals.scoreSum / r.totals.scoreDays).toFixed(1) : ''}</td>
                 <td className="num border-b border-line px-3 pr-4 text-right text-ink-2 group-hover:bg-raised">{r.totals.talkSec ? hoursMinutes(r.totals.talkSec) : ''}</td>
               </tr>
             ))}
@@ -221,7 +261,7 @@ function GridView({ g, manage, onEdit }: { g: Grid; manage: boolean; onEdit: (ro
 
 function Cell({ d, tz, onClick }: { d: PersonDay; tz: string; onClick?: () => void }) {
   const title = d.status
-    ? `${date(d.day, true)}: ${STATUS_LABEL[d.status]}${d.kind ? `, ${KIND_LABEL[d.kind].toLowerCase()}` : ''}${d.excused ? ', approved' : ''}${d.arrivalAt ? `, in ${clock(d.arrivalAt, tz)}${d.departureAt ? `, out ${clock(d.departureAt, tz)}` : ''}` : ''}${d.calls ? `, calls ${clock(d.firstAt, tz)} – ${clock(d.lastAt, tz)} (${d.calls})` : ''}${d.lateMinutes ? `, ${d.lateMinutes} min late` : ''}${d.earlyMinutes ? `, left ${d.earlyMinutes} min early` : ''}${d.manual ? ', set by HR' : ''}${d.note ? ` (${d.note})` : ''}`
+    ? `${date(d.day, true)}: ${STATUS_LABEL[d.status]}${d.sandwich ? ', off day between absences' : ''}${d.leaveType ? `, ${d.leaveType}` : ''}${d.holidayName ? `, ${d.holidayName}` : d.kind ? `, ${KIND_LABEL[d.kind].toLowerCase()}` : ''}${d.score !== null ? `, score ${d.score}` : ''}${d.excused ? ', approved' : ''}${d.arrivalAt ? `, in ${clock(d.arrivalAt, tz)}${d.departureAt ? `, out ${clock(d.departureAt, tz)}` : ''}` : ''}${d.calls ? `, calls ${clock(d.firstAt, tz)} – ${clock(d.lastAt, tz)} (${d.calls})` : ''}${d.lateMinutes ? `, ${d.lateMinutes} min late` : ''}${d.earlyMinutes ? `, left ${d.earlyMinutes} min early` : ''}${d.manual ? ', set by HR' : ''}${d.note ? ` (${d.note})` : ''}`
     : date(d.day, true);
   const cls = d.status ? STATUS_CELL[d.status] : 'text-ink-3';
   const inner = (
@@ -250,13 +290,14 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
   const canExcuse = e.status === 'late' || e.status === 'early_left' || (e.status === null && !!(e.arrival || e.departure));
   const empty = !e.status && !e.arrival && !e.departure;
   const noteSaver = useSaveToList('attendanceNotes');
+  const leaveKinds = useQuery({ queryKey: ['leave', 'types', false], queryFn: () => leaveApi.types() });
   const done = (msg: string) => {
     qc.invalidateQueries({ queryKey: ['attendance'] });
     toast(msg);
     onClose();
   };
   const save = useMutation({
-    mutationFn: () => attendanceApi.setDay(row.sipId, day.day, { ...e, excused: canExcuse && e.excused, kind: kinds?.includes(e.kind!) ? e.kind : null, note: note.trim() || null }),
+    mutationFn: () => attendanceApi.setDay(row.sipId, day.day, { ...e, excused: canExcuse && e.excused, kind: kinds?.includes(e.kind!) ? e.kind : null, leaveTypeId: e.status === 'leave' ? e.leaveTypeId : null, note: note.trim() || null }),
     onSuccess: () => {
       noteSaver.commit(note);
       done('Day saved');
@@ -316,6 +357,18 @@ function DayModal({ row, day, settings, onClose }: { row: GridRow; day: PersonDa
               {kinds.map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {e.status === 'leave' && (
+          <Field label="Kind of leave" hint="A paid kind takes one day off the person's balance, unless a leave request already covers the day">
+            <select className="input" value={e.leaveTypeId ?? ''} onChange={(ev) => set({ leaveTypeId: ev.target.value ? Number(ev.target.value) : null })}>
+              <option value="">Not said</option>
+              {leaveKinds.data?.data.filter((t) => t.active).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
                 </option>
               ))}
             </select>
@@ -398,6 +451,19 @@ function RulesModal({ onClose }: { onClose: () => void }) {
           <Field label="Half day below, hours" hint="Arrival to departure, or first to last call">
             <input type="number" min={0} max={24} step={0.5} className="input" value={v.halfDayBelowHours} onChange={(e) => set({ halfDayBelowHours: Number(e.target.value) })} />
           </Field>
+          <Field label="Full score below, minutes" hint="5 marks under this, 4 up to the late limit, then 0">
+            <input type="number" min={0} max={240} className="input" value={v.fullScoreBelowMinutes} onChange={(e) => set({ fullScoreBelowMinutes: Number(e.target.value) })} />
+          </Field>
+          <Field label="Approved lates a month" hint="More than this is flagged on the day; 0 = no limit">
+            <input type="number" min={0} max={31} className="input" value={v.excusedPerMonth} onChange={(e) => set({ excusedPerMonth: Number(e.target.value) })} />
+          </Field>
+          <label className="flex items-start gap-3 text-sm sm:col-span-2">
+            <input type="checkbox" className="mt-1" checked={v.sandwich} onChange={(e) => set({ sandwich: e.target.checked })} />
+            <span>
+              Sandwich rule
+              <span className="block text-xs text-ink-3">Weekends and holidays that fall between two absences count as absent too</span>
+            </span>
+          </label>
           <Field label="Mark absent">
             <select className="input" value={v.absentFor} onChange={(e) => set({ absentFor: e.target.value as AttendanceSettings['absentFor'] })}>
               <option value="dialer_agents">Agents who dialed in the last 30 days</option>

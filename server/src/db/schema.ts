@@ -614,6 +614,8 @@ export const employees = pgTable(
     designationId: integer('designation_id'),
     /** line manager; approves this person's leave */
     managerSipId: text('manager_sip_id'),
+    /** where the person sits: floor or room */
+    sittingPlan: text('sitting_plan'),
     employmentStatus: text('employment_status').$type<EmploymentStatus>().notNull().default('probation'),
     dateOfJoining: day('date_of_joining').notNull(),
     status: text('status').$type<EmployeeStatus>().notNull().default('pending'),
@@ -1148,6 +1150,13 @@ export const attendanceDays = pgTable(
     excused: boolean('excused').notNull().default(false),
     /** off: 'weekly' | 'alternate' | 'holiday' | 'trip'; absent: 'ncns' | 'informed' */
     kind: text('kind'),
+    /** a leave day HR marked: which leave it was */
+    leaveTypeId: integer('leave_type_id').references((): AnyPgColumn => leaveTypes.id, { onDelete: 'set null' }),
+    /** a day of that leave was taken off the balance for this row (routes/attendance.ts) */
+    leaveCharged: boolean('leave_charged').notNull().default(false),
+    /** the shift written on the row itself (an imported sheet row); wins over the person's shift */
+    shiftStart: text('shift_start'),
+    shiftEnd: text('shift_end'),
     /** the accounts the system reported this under, e.g. 'ETC0959' */
     accounts: text('accounts'),
     createdBy: integer('created_by').references((): AnyPgColumn => users.id),

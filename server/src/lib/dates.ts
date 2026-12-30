@@ -56,6 +56,13 @@ export function eachDay(from: ISODate, to: ISODate): ISODate[] {
   return out;
 }
 
+/** The weekend days in force on `day`: an earlier pattern up to its `until` date, else today's. */
+export function weekendOn(leave: { weekendDays: number[]; weekendHistory?: { until: string; days: number[] }[] }, day: ISODate): number[] {
+  let found: { until: string; days: number[] } | null = null;
+  for (const h of leave.weekendHistory ?? []) if (h.until >= day && (!found || h.until < found.until)) found = h;
+  return found ? found.days : leave.weekendDays;
+}
+
 /** Working days in a range, skipping the given weekend days and holidays. */
 export function workingDaysBetween(from: ISODate, to: ISODate, weekendDays: number[], holidays: ISODate[] = []): number {
   const off = new Set(holidays);

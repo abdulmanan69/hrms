@@ -18,7 +18,7 @@ import { employees, leaveApplications, leaveLedger, leaveTypes, type LeaveStatus
 import { can, isInTeam } from '../auth/plugin.js';
 import type { AuthContext } from '../auth/session.js';
 import { ForbiddenError, NotFoundError, ValidationError, ConflictError } from '../lib/errors.js';
-import { eachDay, todayISO, weekday } from '../lib/dates.js';
+import { eachDay, todayISO, weekday, weekendOn } from '../lib/dates.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { appendLedger, balanceOf } from './leaveLedger.js';
 import { fullName, managerUserIdForSip, userIdForSip, userIdsWithPermission } from './people.js';
@@ -34,7 +34,7 @@ export const REVERSAL_REF = (id: number) => `leave_application:${id}:cancelled`;
 /** Working days in [from, to], skipping weekend days and public holidays. */
 export function workingDates(from: string, to: string, s: LeaveSettings): string[] {
   const off = new Set(s.holidays);
-  return eachDay(from, to).filter((d) => !s.weekendDays.includes(weekday(d)) && !off.has(d));
+  return eachDay(from, to).filter((d) => !weekendOn(s, d).includes(weekday(d)) && !off.has(d));
 }
 
 /** Total leave days for a range; a half day only applies to a single working day. */

@@ -198,6 +198,7 @@ const employeeShape = {
   departmentId: idField,
   designationId: idField,
   managerSipId: optText(20),
+  sittingPlan: optText(60),
   employmentStatus: z.enum(EMPLOYMENT_STATUSES).optional(),
   dateOfJoining: z
     .string()
@@ -421,6 +422,7 @@ const FIELD_LABELS: Record<string, string> = {
   departmentId: 'department',
   designationId: 'designation',
   managerSipId: 'manager',
+  sittingPlan: 'sitting plan',
   employmentStatus: 'employment status',
   dateOfJoining: 'joining date',
   bankName: 'bank',

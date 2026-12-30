@@ -8,7 +8,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { extname } from 'node:path';
 import { z } from 'zod';
 import { db, type DbOrTx } from '../db/client.js';
-import { departments, employees, leaveApplications, leaveLedger, leaveTypes, LEAVE_STATUSES, ACCRUAL_RULES, users } from '../db/schema.js';
+import { attendanceDays, departments, employees, leaveApplications, leaveLedger, leaveTypes, LEAVE_STATUSES, ACCRUAL_RULES, users } from '../db/schema.js';
 import { can, requirePermission, requireSelf } from '../auth/plugin.js';
 import type { AuthContext } from '../auth/session.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.js';
@@ -352,7 +352,18 @@ async function balanceCards(sipId: string) {
     .where(and(eq(leaveApplications.sipId, sipId), sql`${leaveApplications.startDate} >= ${year + '-01-01'}`))
     .groupBy(leaveApplications.leaveTypeId);
   const byType = new Map(stats.map((s) => [s.leaveTypeId, s]));
-  return list.map((b) => ({ ...b, takenThisYear: Number(byType.get(b.leaveTypeId)?.taken ?? 0), pending: Number(byType.get(b.leaveTypeId)?.pending ?? 0) }));
+  // leave days marked straight on the attendance sheet count as taken too
+  const marked = await db
+    .select({ leaveTypeId: attendanceDays.leaveTypeId, days: sql<number>`count(*)::int` })
+    .from(attendanceDays)
+    .where(and(eq(attendanceDays.sipId, sipId), eq(attendanceDays.leaveCharged, true), sql`${attendanceDays.day} >= ${year + '-01-01'}`))
+    .groupBy(attendanceDays.leaveTypeId);
+  const onSheet = new Map(marked.map((m) => [m.leaveTypeId, m.days]));
+  return list.map((b) => ({
+    ...b,
+    takenThisYear: Number(byType.get(b.leaveTypeId)?.taken ?? 0) + (onSheet.get(b.leaveTypeId) ?? 0),
+    pending: Number(byType.get(b.leaveTypeId)?.pending ?? 0),
+  }));
 }
 
 async function summaryFor(auth: AuthContext, sipId: string) {
@@ -691,9 +702,18 @@ export async function leaveRoutes(app: FastifyInstance): Promise<void> {
       .object({
         weekendDays: z.array(z.number().int().min(0).max(6)).max(6, 'At least one day of the week must be a working day'),
         holidays: z.array(isoDate).max(366),
+        holidayNames: z.record(isoDate, z.string().trim().max(60)).optional(),
+        weekendHistory: z.array(z.object({ until: isoDate, days: z.array(z.number().int().min(0).max(6)).max(6) })).max(10).optional(),
       })
       .parse(req.body);
-    const value = { weekendDays: [...new Set(body.weekendDays)].sort(), holidays: [...new Set(body.holidays)].sort() };
+    const holidays = [...new Set(body.holidays)].sort();
+    const value = {
+      weekendDays: [...new Set(body.weekendDays)].sort(),
+      holidays,
+      // names only for dates that are holidays
+      holidayNames: Object.fromEntries(holidays.filter((d) => body.holidayNames?.[d]).map((d) => [d, body.holidayNames![d]])),
+      weekendHistory: (body.weekendHistory ?? []).map((h) => ({ until: h.until, days: [...new Set(h.days)].sort() })).sort((a, b) => a.until.localeCompare(b.until)),
+    };
     return db.transaction(async (tx) => {
       const before = await getSetting(tx, 'leave');
       await setSetting(tx, 'leave', value, req.auth.userId);

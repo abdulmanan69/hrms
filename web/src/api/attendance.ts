@@ -13,6 +13,12 @@ export interface AttendanceSettings {
   earlyLeftMinutes: number;
   halfDayBelowHours: number;
   absentFor: 'dialer_agents' | 'everyone' | 'none';
+  /** 5 marks when fewer than this many minutes late, 4 up to the late limit, then 0 */
+  fullScoreBelowMinutes: number;
+  /** off days between two absences count as absent */
+  sandwich: boolean;
+  /** approved lates and early leavings a month before it is flagged; 0 = no limit */
+  excusedPerMonth: number;
 }
 
 /** What an off day or an absence was. */
@@ -51,6 +57,8 @@ export interface DayEntry {
   departure: string | null;
   excused: boolean;
   kind: DayKind | null;
+  /** on a leave day: which leave */
+  leaveTypeId: number | null;
   note: string | null;
 }
 
@@ -74,6 +82,53 @@ export interface PersonDay {
   excused: boolean;
   kind: DayKind | null;
   shift: DayShift | null;
+  /** punctuality marks for a day the person came in: 5, 4 or 0 */
+  score: number | null;
+  leaveTypeId: number | null;
+  leaveType: string | null;
+  holidayName: string | null;
+  /** an approved day: which one of the person's month it is */
+  excusedNo: number | null;
+  /** an off day the sandwich rule counts as absent */
+  sandwich: boolean;
+}
+
+/** The sheet's grade for a score: 5 = A, 4 = B, 0 = U. */
+export const gradeOf = (score: number) => (score >= 5 ? 'A' : score >= 4 ? 'B' : 'U');
+
+export interface Choices {
+  leads: { sipId: string; name: string }[];
+  sittings: string[];
+}
+export type PeopleFilter = {
+  department?: number;
+  q?: string;
+  lead?: string;
+  sitting?: string;
+};
+
+/** A row of the attendance sheet HR kept, as text. */
+export interface SheetRow {
+  date?: string;
+  id?: string;
+  name?: string;
+  shift?: string;
+  arrival?: string;
+  departure?: string;
+  status?: string;
+  comment?: string;
+}
+export interface ImportOutcome {
+  dryRun: boolean;
+  rows: number;
+  days: number;
+  people: string[];
+  byNameDays: number;
+  byStatus: Record<string, number>;
+  leaveDaysCharged: number;
+  unknown: { id: string; name: string; days: number }[];
+  problems: { line: number; problem: string }[];
+  problemCount: number;
 }
 
 export interface Totals {
@@ -86,6 +141,8 @@ export interface Totals {
   off: number;
   working: number;
   excused: number;
+  scoreSum: number;
+  scoreDays: number;
   calls: number;
   talkSec: number;
 }
@@ -95,11 +152,13 @@ export interface GridRow {
   name: string;
   department: string | null;
   dateOfJoining: string;
+  managerName?: string | null;
+  sittingPlan?: string | null;
   totals: Totals;
   days: PersonDay[];
 }
 
-export interface Grid {
+export interface Grid extends Choices {
   month: string;
   settings: AttendanceSettings;
   today: string;
@@ -107,11 +166,12 @@ export interface Grid {
   data: GridRow[];
 }
 
-export interface DaySheet {
+export interface DaySheet extends Choices {
   day: string;
   today: string;
   settings: AttendanceSettings;
-  data: { sipId: string; name: string; department: string | null; dateOfJoining: string; day: PersonDay }[];
+  leaveTypes: { id: number; name: string }[];
+  data: { sipId: string; name: string; department: string | null; dateOfJoining: string; managerName?: string | null; sittingPlan?: string | null; day: PersonDay }[];
 }
 
 export interface PersonMonth {
@@ -124,9 +184,10 @@ export interface PersonMonth {
 }
 
 export const attendanceApi = {
-  grid: (q: { month: string; department?: number; q?: string }) => api<Grid>('/attendance', { query: q }),
+  grid: (q: { month: string } & PeopleFilter) => api<Grid>('/attendance', { query: q }),
+  importSheet: (rows: SheetRow[], firstLine: number, dryRun: boolean) => api<ImportOutcome>('/attendance/import', { method: 'POST', body: { rows, firstLine, dryRun } }),
   person: (sipId: string, month: string) => api<PersonMonth>(`/attendance/people/${encodeURIComponent(sipId)}`, { query: { month } }),
-  day: (q: { day: string; department?: number; q?: string }) => api<DaySheet>('/attendance/day', { query: q }),
+  day: (q: { day: string } & PeopleFilter) => api<DaySheet>('/attendance/day', { query: q }),
   setDay: (sipId: string, day: string, body: Partial<DayEntry>) => api(`/attendance/people/${encodeURIComponent(sipId)}/${day}`, { method: 'PUT', body }),
   setDays: (days: ({ sipId: string; day: string } & DayEntry)[]) => api<{ ok: true; days: number; cleared: number; people: number }>('/attendance/days', { method: 'PUT', body: { days } }),
   shifts: () => api<{ data: Shift[] }>('/attendance/shifts'),
@@ -211,7 +272,8 @@ export function entryOf(d: PersonDay, timeZone: string): DayEntry {
     arrival: clockInput(d.arrivalAt, timeZone) || null,
     departure: clockInput(d.departureAt, timeZone) || null,
     excused: d.excused,
-    kind: d.kind,
+    kind: d.chosen ? d.kind : null,
+    leaveTypeId: d.chosen === 'leave' ? d.leaveTypeId : null,
     note: d.note,
   };
 }

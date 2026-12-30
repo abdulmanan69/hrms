@@ -116,6 +116,7 @@ export interface EmployeeDetail {
   designationId: number | null;
   designationTitle: string | null;
   managerSipId: string | null;
+  sittingPlan?: string | null;
   managerName: string | null;
   managerStatus: EmployeeStatus | null;
   employmentStatus: EmploymentStatus;
@@ -210,6 +211,7 @@ export type EmployeeInput = Partial<{
   departmentId: number | null;
   designationId: number | null;
   managerSipId: string | null;
+  sittingPlan: string | null;
   employmentStatus: EmploymentStatus;
   dateOfJoining: string;
   bankName: string | null;

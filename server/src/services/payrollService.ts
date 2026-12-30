@@ -15,7 +15,7 @@ import {
   payslips,
   salaryStructures,
 } from '../db/schema.js';
-import { daysInMonth, monthBounds, workingDaysBetween } from '../lib/dates.js';
+import { daysInMonth, monthBounds, weekendOn, workingDaysBetween } from '../lib/dates.js';
 import { notify, writeAudit } from '../lib/audit.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
 import { computePayslip, monthsToTaxYearEnd, taxYearStart, type EngineAttendance, type EngineResult, type EngineTaxYear } from './payrollEngine.js';
@@ -365,7 +365,7 @@ export async function computeAndSave(
     structures,
     unpaidDays: unpaid,
     settings: ctx.payroll,
-    weekendDays: ctx.leave.weekendDays,
+    weekendDays: weekendOn(ctx.leave, monthBounds(run.periodMonth).start),
     holidays: ctx.leave.holidays,
     loan,
     manualLines: manual.map((l) => ({ section: l.section as 'B' | 'C', component: l.component, amount: l.amount })),
@@ -478,7 +478,7 @@ export async function computeRun(
     for (const n of negative) n.name = byId.get(n.sipId) ?? n.sipId;
   }
   const { start, end } = monthBounds(run.periodMonth);
-  const working = workingDaysBetween(start, end, ctx.leave.weekendDays, ctx.leave.holidays);
+  const working = workingDaysBetween(start, end, weekendOn(ctx.leave, start), ctx.leave.holidays);
   await tx.update(payrollRuns).set({ workingDays: working, updatedAt: new Date() }).where(eq(payrollRuns.id, run.id));
   return { count: sipIds.length, skipped, removed, negative };
 }
@@ -559,7 +559,7 @@ export async function createRun(
     .values({
       periodMonth: month,
       daysOfMonth: daysInMonth(month),
-      workingDays: workingDaysBetween(start, end, leave.weekendDays, leave.holidays),
+      workingDays: workingDaysBetween(start, end, weekendOn(leave, start), leave.holidays),
       notes: notes ?? null,
       createdBy: actor.userId,
     })

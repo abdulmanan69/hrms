@@ -91,6 +91,10 @@ export interface LeaveSettings {
   weekendDays: number[];
   /** public holidays, 'YYYY-MM-DD'; not counted as leave */
   holidays: string[];
+  /** what each holiday is, by date ('Eid ul Fitr') */
+  holidayNames?: Record<string, string>;
+  /** the weekend as it was earlier: up to and including `until` the weekend days were `days` */
+  weekendHistory?: { until: string; days: number[] }[];
 }
 
 /** One slab: from this many sales in the month, PKR `rate` per sale. */

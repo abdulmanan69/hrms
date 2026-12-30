@@ -219,6 +219,7 @@ function SettingsCard() {
   const q = useQuery({ queryKey: leaveKeys.settings, queryFn: leaveApi.settings });
   const [draft, setDraft] = useState<LeaveSettings | null>(null);
   const [newDate, setNewDate] = useState('');
+  const [newName, setNewName] = useState('');
   useEffect(() => {
     if (q.data) setDraft(q.data);
   }, [q.data]);
@@ -260,16 +261,60 @@ function SettingsCard() {
           </div>
         </div>
         <div>
+          <p className="mb-2 text-sm text-ink-2">Earlier weekend</p>
+          {(draft.weekendHistory ?? []).length === 0 ? (
+            <button type="button" className="btn-secondary" onClick={() => setDraft({ ...draft, weekendHistory: [{ until: '', days: [0, 6] }] })}>
+              The weekend was different before a date
+            </button>
+          ) : (
+            (draft.weekendHistory ?? []).map((h, n) => {
+              const setH = (patch: Partial<{ until: string; days: number[] }>) =>
+                setDraft({ ...draft, weekendHistory: (draft.weekendHistory ?? []).map((x, i) => (i === n ? { ...x, ...patch } : x)) });
+              return (
+                <div key={n} className="mb-2 flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-ink-2">Up to</span>
+                  <input type="date" className="input w-auto" value={h.until} onChange={(e) => setH({ until: e.target.value })} aria-label="Up to this date" />
+                  <span className="text-sm text-ink-2">the weekend was</span>
+                  {WEEKDAYS.map((name, i) => {
+                    const on = h.days.includes(i);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setH({ days: on ? h.days.filter((x) => x !== i) : [...h.days, i].sort() })}
+                        className={`h-8 rounded-lg border px-2.5 text-sm transition-colors ${on ? 'border-brand/40 bg-brand-soft text-brand' : 'border-line text-ink-2 hover:text-ink'}`}
+                      >
+                        {name.slice(0, 3)}
+                      </button>
+                    );
+                  })}
+                  <button className="icon-btn" aria-label="Remove the earlier weekend" onClick={() => setDraft({ ...draft, weekendHistory: (draft.weekendHistory ?? []).filter((_, i) => i !== n) })}>
+                    <X {...ICON} />
+                  </button>
+                </div>
+              );
+            })
+          )}
+          <p className="mt-2 text-xs text-ink-3">For when a day such as Saturday became a working day: days up to that date keep the old weekend.</p>
+        </div>
+        <div>
           <p className="mb-2 text-sm text-ink-2">Public holidays</p>
           <div className="flex gap-2">
             <input type="date" className="input" value={newDate} onChange={(e) => setNewDate(e.target.value)} aria-label="Holiday date" />
+            <input className="input" value={newName} maxLength={60} placeholder="Name, e.g. Eid ul Fitr" onChange={(e) => setNewName(e.target.value)} aria-label="Holiday name" />
             <button
               type="button"
               className="btn-secondary"
               disabled={!newDate || draft.holidays.includes(newDate)}
               onClick={() => {
-                setDraft({ ...draft, holidays: [...draft.holidays, newDate].sort() });
+                setDraft({
+                  ...draft,
+                  holidays: [...draft.holidays, newDate].sort(),
+                  ...(newName.trim() ? { holidayNames: { ...(draft.holidayNames ?? {}), [newDate]: newName.trim() } } : {}),
+                });
                 setNewDate('');
+                setNewName('');
               }}
             >
               Add
@@ -281,7 +326,10 @@ function SettingsCard() {
             <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
               {draft.holidays.map((h) => (
                 <li key={h} className="flex items-center justify-between px-3 py-1.5 text-sm">
-                  <span className="num">{date(h)}</span>
+                  <span>
+                    <span className="num">{date(h)}</span>
+                    {draft.holidayNames?.[h] && <span className="ml-3 text-ink-2">{draft.holidayNames[h]}</span>}
+                  </span>
                   <button className="icon-btn" aria-label={`Remove ${date(h)}`} onClick={() => setDraft({ ...draft, holidays: draft.holidays.filter((x) => x !== h) })}>
                     <X {...ICON} />
                   </button>
@@ -297,7 +345,7 @@ function SettingsCard() {
               Discard
             </button>
           )}
-          <button className="btn-primary" disabled={!dirty || save.isPending} onClick={() => save.mutate(draft)}>
+          <button className="btn-primary" disabled={!dirty || save.isPending || (draft.weekendHistory ?? []).some((h) => !h.until)} onClick={() => save.mutate(draft)}>
             Save calendar
           </button>
         </div>
