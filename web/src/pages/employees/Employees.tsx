@@ -22,6 +22,7 @@ import { useAuth } from '../../lib/auth';
 import { date, label } from '../../lib/format';
 import { EMPLOYMENT_STATUSES, empKeys, employeesApi, type BulkResult, type EmployeeFilters } from '../../api/employees';
 import { ReasonModal, useInvalidateEmployees } from './parts';
+import { StaffImportButton } from './StaffImport';
 
 type StatusFilter = 'all' | 'active' | 'pending' | 'inactive';
 
@@ -156,6 +157,7 @@ export function Employees() {
               <Download {...ICON} className="text-ink-3" />
               Export
             </a>
+            {manage && <StaffImportButton />}
             {manage && (
               <Link to="/employees/new" className="btn-primary">
                 <Plus {...ICON} />

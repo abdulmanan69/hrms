@@ -29,6 +29,7 @@ import { deleteUpload, readUpload, saveUpload, sendUpload, storeBuffer } from '.
 import { storePhotoFrom, uploadedPhoto } from '../services/docPhotos.js';
 import { activationBlockers, createEmployee } from '../services/employees.js';
 import { employeeNameSql, fullName } from '../services/people.js';
+import { importStaff, type StaffRow } from '../services/staffImport.js';
 import {
   DOC_PHRASE,
   canSeeSensitive,
@@ -416,6 +417,44 @@ export async function employeeRoutes(app: FastifyInstance): Promise<void> {
       }
     }
     return { results, succeeded: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length };
+  });
+
+  /**
+   * Adds many employees from a staff list. Send dryRun first: it checks every
+   * row and changes nothing. Rows with a problem are left out and reported.
+   */
+  app.post('/import', manage, async (req) => {
+    const cell = z.union([z.string().max(300), z.number()]).nullish();
+    const body = z
+      .object({
+        dryRun: z.boolean().default(true),
+        rows: z
+          .array(
+            z.object({
+              sipId: cell,
+              name: cell,
+              department: cell,
+              role: cell,
+              dateOfJoining: cell,
+              cnic: cell,
+              trainingStart: cell,
+              lastWorkingDay: cell,
+              status: cell,
+              gender: cell,
+              petrolAmount: cell,
+              salaryAmount: cell,
+            }),
+          )
+          .min(1, 'The file has no rows')
+          .max(1000, 'Add at most 1000 people at a time'),
+      })
+      .parse(req.body);
+    const rows: StaffRow[] = body.rows.map((r) => {
+      const o: Record<string, string | null> = {};
+      for (const [k, v] of Object.entries(r)) o[k] = v == null ? null : String(v);
+      return o as StaffRow;
+    });
+    return importStaff(req, rows, { dryRun: body.dryRun });
   });
 
   /* ------------------------- documents overview ------------------------- */

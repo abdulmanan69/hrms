@@ -20,6 +20,42 @@ export const DOCUMENT_LABELS: Record<DocumentType, string> = {
   other: 'Other',
 };
 
+/** One row of a staff list, as text from the file (server: services/staffImport.ts). */
+export interface StaffImportRow {
+  sipId?: string;
+  name?: string;
+  department?: string;
+  role?: string;
+  dateOfJoining?: string;
+  cnic?: string;
+  trainingStart?: string;
+  lastWorkingDay?: string;
+  status?: string;
+  gender?: string;
+  petrolAmount?: string;
+  salaryAmount?: string;
+}
+export interface StaffImportOutcome {
+  dryRun: boolean;
+  added: number;
+  skipped: number;
+  newDepartments: string[];
+  newDesignations: string[];
+  rows: Array<{
+    line: number;
+    name: string;
+    sipId: string | null;
+    department: string | null;
+    role: string | null;
+    status: 'active' | 'resigned' | 'terminated';
+    salary: number;
+    petrol: number;
+    result: 'added' | 'skipped';
+    problems: string[];
+    notes: string[];
+  }>;
+}
+
 export interface EmployeeRow {
   sipId: string;
   firstName: string;
@@ -247,6 +283,8 @@ export const employeesApi = {
     api<EmployeeDetail>(`/employees/${enc(sipId)}/deactivate`, { method: 'POST', body: { reason, lastWorkingDay: lastWorkingDay || null } }),
   reactivate: (sipId: string, reason?: string) =>
     api<EmployeeDetail>(`/employees/${enc(sipId)}/reactivate`, { method: 'POST', body: reason ? { reason } : {} }),
+  /** adds employees from a staff list; dryRun only checks the rows */
+  importStaff: (rows: StaffImportRow[], dryRun: boolean) => api<StaffImportOutcome>('/employees/import', { method: 'POST', body: { rows, dryRun } }),
   bulkStatus: (sipIds: string[], action: 'activate' | 'deactivate', reason?: string) =>
     api<BulkResult>('/employees/bulk-status', { method: 'POST', body: { sipIds, action, reason } }),
   history: (sipId: string, page = 1) => api<Paged<HistoryRow>>(`/employees/${enc(sipId)}/history`, { query: { page, pageSize: 50 } }),
