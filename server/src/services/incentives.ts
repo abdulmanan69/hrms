@@ -24,8 +24,8 @@ export function planFor(settings: IncentiveSettings, sipId: string): IncentiveSe
   if (!closer && !fronter) return settings;
   return {
     ...settings,
-    closer: closer ? { mode: closer.mode, slabs: closer.slabs } : settings.closer,
-    fronter: fronter ? { mode: fronter.mode, slabs: fronter.slabs } : settings.fronter,
+    closer: closer ? { mode: closer.mode, slabs: closer.slabs, cancelPaidDays: closer.cancelPaidDays } : settings.closer,
+    fronter: fronter ? { mode: fronter.mode, slabs: fronter.slabs, cancelPaidDays: fronter.cancelPaidDays } : settings.fronter,
   };
 }
 

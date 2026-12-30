@@ -36,7 +36,11 @@ const newStructure = (role: SaleRole): Structure => ({
 });
 
 /** What is sent to the server: the names are only for showing. */
-const toSave = (p: IncentivePlan): IncentivePlan => ({ closer: p.closer, fronter: p.fronter, structures: p.structures ?? [], includeInPayroll: p.includeInPayroll });
+const toSave = (p: IncentivePlan): IncentivePlan => {
+  // "not set" is always sent the same way, so an untouched plan never looks changed
+  const tidy = <T extends Plan>(x: T): T => ({ ...x, cancelPaidDays: x.cancelPaidDays ?? null });
+  return { closer: tidy(p.closer), fronter: tidy(p.fronter), structures: (p.structures ?? []).map(tidy), includeInPayroll: p.includeInPayroll };
+};
 
 export function IncentiveSlabs() {
   const qc = useQueryClient();
@@ -284,6 +288,36 @@ function PlanCard({
             <p className="ml-auto flex items-center gap-2 text-sm text-ink-2">
               <input className="input num h-8 w-16" inputMode="numeric" value={tryN} onChange={(e) => setTryN(e.target.value.replace(/[^\d]/g, ''))} aria-label="Try a number of sales" />
               {daily ? 'sales in one day earn' : 'sales earn'} <span className="num font-medium text-ink">PKR {money(incentive(n, plan))}</span>
+            </p>
+          )}
+        </div>
+        <div className="mt-5 border-t border-line pt-4">
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={plan.cancelPaidDays != null}
+              onChange={(e) => onChange({ ...plan, cancelPaidDays: e.target.checked ? 7 : null })}
+            />
+            <span>
+              <span className="block text-sm">Pay cancelled sales</span>
+              <span className="mt-0.5 block text-xs text-ink-3">
+                A sale the customer cancels soon after it was made still counts and is paid like any other sale. One cancelled later earns nothing, and what it earned in an earlier month is
+                taken back
+              </span>
+            </span>
+          </label>
+          {plan.cancelPaidDays != null && (
+            <p className="mt-3 flex flex-wrap items-center gap-2 pl-7 text-sm text-ink-2">
+              Paid when cancelled within
+              <input
+                className="input num h-8 w-20"
+                inputMode="numeric"
+                value={plan.cancelPaidDays}
+                onChange={(e) => onChange({ ...plan, cancelPaidDays: Math.min(3650, Number(e.target.value.replace(/[^\d]/g, '') || 0)) })}
+                aria-label="Days after the sale"
+              />
+              {plan.cancelPaidDays === 1 ? 'day' : 'days'} of the sale date
             </p>
           )}
         </div>

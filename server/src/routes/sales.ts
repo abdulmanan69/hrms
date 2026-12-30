@@ -42,6 +42,8 @@ const planSchema = z.object({
     .array(z.object({ from: z.number().int().min(1).max(100_000), rate: z.number().int().min(0).max(10_000_000) }))
     .max(20)
     .refine((s) => new Set(s.map((x) => x.from)).size === s.length, 'Two slabs start at the same number of sales'),
+  /** a sale cancelled within this many days of the sale still counts; later, it earns nothing */
+  cancelPaidDays: z.number().int().min(0).max(3650).nullable().optional(),
 });
 const structureSchema = planSchema.extend({
   id: z.string().trim().min(1).max(40),

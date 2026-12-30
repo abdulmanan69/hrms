@@ -72,8 +72,9 @@ async function rewardSales(tx: DbOrTx, fromMonth: string, month: string, sipIds?
 /** Sales per person and role in a month ('YYYY-MM') that count for the incentive. */
 export async function salesCounts(tx: DbOrTx, month: string, sipIds?: string[]): Promise<Map<string, RoleCounts>> {
   const { rules } = await getSetting(tx, 'saleRewards');
+  const plan = await getSetting(tx, 'incentives');
   const out = new Map<string, RoleCounts>();
-  for (const [sipId, list] of await rewardSales(tx, month, month, sipIds)) out.set(sipId, countedSales(month, list, rules));
+  for (const [sipId, list] of await rewardSales(tx, month, month, sipIds)) out.set(sipId, countedSales(month, list, rules, planFor(plan, sipId)));
   return out;
 }
 

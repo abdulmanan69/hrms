@@ -21,6 +21,20 @@ describe('slab structures', () => {
     expect(incentiveOf({ closer: 4, fronter: 4 }, planFor(settings, '2026-0002')).total).toBe(1200 + 100);
   });
 
+  it('carries the cancelled-sale days of the structure a person is on', () => {
+    const own: IncentiveSettings = {
+      ...settings,
+      closer: { ...settings.closer, cancelPaidDays: 3 },
+      structures: [{ ...settings.structures![0], cancelPaidDays: 10 }, settings.structures![1]],
+    };
+    // on the closer structure: its days, and the fronter structure has none
+    expect(planFor(own, '2026-0001').closer.cancelPaidDays).toBe(10);
+    expect(planFor(own, '2026-0001').fronter.cancelPaidDays ?? null).toBeNull();
+    // not on a closer structure: the standard slabs' days
+    expect(planFor(own, '2026-0002').closer.cancelPaidDays).toBe(3);
+    expect(planFor(own, '2026-0009').closer.cancelPaidDays).toBe(3);
+  });
+
   it('leaves everyone else on the role slabs', () => {
     expect(planFor(settings, '2026-0009')).toBe(settings);
     expect(structureOf(settings, '2026-0009', 'closer')).toBeNull();

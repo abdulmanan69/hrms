@@ -114,6 +114,12 @@ export interface IncentiveSlab {
 export interface IncentivePlan {
   mode: 'reached' | 'stepped' | 'daily';
   slabs: IncentiveSlab[];
+  /**
+   * Cancelled sales: a sale cancelled within this many days of the sale date
+   * still counts and is paid; one cancelled later earns nothing. Absent or
+   * null = the plan says nothing, and the perk rules decide as before.
+   */
+  cancelPaidDays?: number | null;
 }
 
 /**

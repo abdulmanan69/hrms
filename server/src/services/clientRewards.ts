@@ -35,6 +35,12 @@
  *
  * A sale cancelled within the days limit in its own month does not count for
  * that month. A sale cancelled after the limit keeps what it earned.
+ *
+ * The person's slab structure can say the opposite for cancelled sales
+ * (`cancelPaidDays`): a sale cancelled within that many days still counts and
+ * is paid, one cancelled later earns nothing, and what it earned in an
+ * earlier month is taken back. Where the structure says so, it decides for
+ * every sale of that role, whatever the sale's rule says.
  */
 import { monthBounds, monthOf } from '../lib/dates.js';
 import { computeIncentive, SALE_ROLES, type SaleRole } from './incentives.js';
@@ -133,8 +139,11 @@ const daysApart = (from: string, to: string) => Math.round((Date.parse(to) - Dat
  * A cancellation in a later month than the sale only takes the sale out when
  * its rule takes back cancelled sales.
  */
-export function counted(sale: RewardSale, rule: RewardRule | null, asOf: string): boolean {
-  if (!rule || !sale.cancelledOn || sale.cancelledOn > asOf) return true;
+export function counted(sale: RewardSale, rule: RewardRule | null, asOf: string, plan?: Pick<IncentiveSettings, SaleRole> | null): boolean {
+  if (!sale.cancelledOn || sale.cancelledOn > asOf) return true;
+  const paidDays = plan?.[sale.role]?.cancelPaidDays;
+  if (paidDays != null) return daysApart(sale.saleDate, sale.cancelledOn) <= paidDays;
+  if (!rule) return true;
   if (rule.daysLimit != null && daysApart(sale.saleDate, sale.cancelledOn) > rule.daysLimit) return true;
   if (monthOf(sale.cancelledOn) > monthOf(sale.saleDate) && !rule.deductCancelled) return true;
   return false;
@@ -181,9 +190,9 @@ const prevMonth = (month: string) => {
 };
 
 /** This month's sales that count for the normal incentive. */
-export function countedSales(month: string, sales: RewardSale[], rules: RewardRule[]): RoleCounts {
+export function countedSales(month: string, sales: RewardSale[], rules: RewardRule[], plan?: Pick<IncentiveSettings, SaleRole> | null): RoleCounts {
   const { start, end } = monthBounds(month);
-  return countsOf(sales.filter((s) => s.saleDate >= start && s.saleDate <= end && counted(s, ruleFor(s, rules), end)));
+  return countsOf(sales.filter((s) => s.saleDate >= start && s.saleDate <= end && counted(s, ruleFor(s, rules), end, plan)));
 }
 
 /**
@@ -199,7 +208,7 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
   const withRule = sales.filter((s) => s.saleDate <= end).map((s) => ({ s, rule: ruleFor(s, rules) }));
 
   const inMonth = withRule.filter((x) => x.s.saleDate >= start);
-  const counts = countsOf(inMonth.filter((x) => counted(x.s, x.rule, end)).map((x) => x.s));
+  const counts = countsOf(inMonth.filter((x) => counted(x.s, x.rule, end, plan)).map((x) => x.s));
   const normal: Record<SaleRole, number> = {
     closer: computeIncentive(counts.closer, plan.closer, counts.days?.closer).amount,
     fronter: computeIncentive(counts.fronter, plan.fronter, counts.days?.fronter).amount,
@@ -217,8 +226,8 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
       const mine = withRule.filter((x) => x.rule === rule && x.s.role === role).map((x) => x.s);
       if (mine.length === 0) continue;
       const cur = mine.filter((x) => x.saleDate >= start);
-      const curCounted = cur.filter((x) => counted(x, rule, end));
-      const last = mine.filter((x) => x.saleDate >= prev.start && x.saleDate <= prev.end && counted(x, rule, end));
+      const curCounted = cur.filter((x) => counted(x, rule, end, plan));
+      const last = mine.filter((x) => x.saleDate >= prev.start && x.saleDate <= prev.end && counted(x, rule, end, plan));
 
       if (rule.rewardPct > 0 && curCounted.length > 0 && counts[role] > 0) {
         const share = Math.round((normal[role] * curCounted.length) / counts[role]);
@@ -260,18 +269,18 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
         const share = (m: string) => {
           if (!shareOf.has(m)) {
             const b = monthBounds(m);
-            const c = countsOf(withRule.filter((x) => x.s.saleDate >= b.start && x.s.saleDate <= b.end && counted(x.s, x.rule, end)).map((x) => x.s));
+            const c = countsOf(withRule.filter((x) => x.s.saleDate >= b.start && x.s.saleDate <= b.end && counted(x.s, x.rule, end, plan)).map((x) => x.s));
             shareOf.set(m, c[role] > 0 ? computeIncentive(c[role], plan[role], c.days?.[role]).amount / c[role] : 0);
           }
           return shareOf.get(m)!;
         };
-        const got = mine.filter((x) => x.firstPaymentOn && x.firstPaymentOn >= start && x.firstPaymentOn <= end && counted(x, rule, end));
+        const got = mine.filter((x) => x.firstPaymentOn && x.firstPaymentOn >= start && x.firstPaymentOn <= end && counted(x, rule, end, plan));
         const base = got.reduce((n, x) => n + share(monthOf(x.saleDate)), 0);
         if (got.length) add('firstPayment', rule, role, `${rule.firstPaymentPct}% of PKR ${Math.round(base)} incentive on ${s(got.length, 'sale')} with the first monthly payment received`, Math.round((base * rule.firstPaymentPct!) / 100));
       }
 
       const paid = mine.filter(
-        (x) => x.firstPaymentOn && x.firstPaymentOn >= start && x.firstPaymentOn <= end && x.downPayment != null && (x.value ?? 0) > 0 && counted(x, rule, end),
+        (x) => x.firstPaymentOn && x.firstPaymentOn >= start && x.firstPaymentOn <= end && x.downPayment != null && (x.value ?? 0) > 0 && counted(x, rule, end, plan),
       );
       const paidWon = paid.filter((x) => tierAmount(rule.dpPctTiers, (x.downPayment! / x.value!) * 100) > 0);
       add(
@@ -299,14 +308,14 @@ export function computeRewards(month: string, sales: RewardSale[], plan: Incenti
   let deduction = 0;
   const lostMonths = new Set(
     withRule
-      .filter((x) => x.s.saleDate < start && x.s.cancelledOn && x.s.cancelledOn >= start && x.s.cancelledOn <= end && !counted(x.s, x.rule, end))
+      .filter((x) => x.s.saleDate < start && x.s.cancelledOn && x.s.cancelledOn >= start && x.s.cancelledOn <= end && !counted(x.s, x.rule, end, plan))
       .map((x) => monthOf(x.s.saleDate)),
   );
   for (const m of [...lostMonths].sort()) {
     const b = monthBounds(m);
     const of = withRule.filter((x) => x.s.saleDate >= b.start && x.s.saleDate <= b.end);
-    const before = countsOf(of.filter((x) => counted(x.s, x.rule, dayBefore)).map((x) => x.s));
-    const after = countsOf(of.filter((x) => counted(x.s, x.rule, end)).map((x) => x.s));
+    const before = countsOf(of.filter((x) => counted(x.s, x.rule, dayBefore, plan)).map((x) => x.s));
+    const after = countsOf(of.filter((x) => counted(x.s, x.rule, end, plan)).map((x) => x.s));
     for (const role of SALE_ROLES) {
       const lost = computeIncentive(before[role], plan[role], before.days?.[role]).amount - computeIncentive(after[role], plan[role], after.days?.[role]).amount;
       if (lost <= 0) continue;
