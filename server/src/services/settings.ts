@@ -224,10 +224,34 @@ export interface AwardType {
   every: 'week' | 'month';
 }
 
+/**
+ * A perk for management: named people are paid on the active sales of others
+ * (services/managementPerks.ts). A sale is active while it is not cancelled.
+ */
+export interface ManagementPerk {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** who is paid */
+  sipIds: string[];
+  /** which credits are counted; a sale has one closer credit, so 'closer' counts each sale once */
+  role: 'closer' | 'fronter';
+  /** whose sales: the whole company, the people who report to the person paid, or named people */
+  of: 'everyone' | 'team' | 'people';
+  /** the people whose sales count, when `of` is 'people' */
+  fromSipIds: string[];
+  /** reached = every sale at the rate of the highest slab reached; stepped = each sale at the rate of its own slab */
+  mode: 'reached' | 'stepped';
+  /** from this many active sales, PKR a sale; one slab from 1 is a fixed amount a sale */
+  slabs: Array<{ from: number; rate: number }>;
+}
+
 export interface RewardSettings {
   /** prizes given by hand (table perk_awards holds who won) */
   awards?: AwardType[];
   rules: RewardRule[];
+  /** perks for management on the active sales of others */
+  management?: ManagementPerk[];
 }
 
 export interface CompanySettings {

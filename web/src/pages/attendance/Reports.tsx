@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
-import { attendanceApi, clock, REPORT_COLUMNS, type DayEndPerson, type PeopleFilter, type ReportColumn, type ReportCounts, type SummaryReport } from '../../api/attendance';
+import { attendanceApi, clock, KIND_LABEL, REPORT_COLUMNS, STATUS_LABEL, type DayEndPerson, type GroupRow, type PeopleFilter, type PersonDay, type ReportColumn, type ReportCounts, type SummaryReport } from '../../api/attendance';
 import { currentMonth } from '../../api/sales';
 import { CardHead, EmptyState, ErrorState, ICON, Loading, Stat, Tabs } from '../../components/ui';
 import { date } from '../../lib/format';
@@ -20,20 +20,263 @@ const lastDayOf = (ym: string) => {
   return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 };
 
-/** The reports HR kept in the Day End Stats workbook. */
+type Range = { from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void };
+type GroupBy = 'date' | 'department' | 'role';
+
+/** The reports HR kept in the Day End Stats workbook, and the same days by date, department, role and employee. */
 export function ReportsView({ filter, onChoices }: Props) {
-  const [tab, setTab] = useState<'day' | 'summary'>('day');
+  const [tab, setTab] = useState<'day' | 'summary' | GroupBy | 'employee'>('day');
+  // one range for every tab that covers more than a day
+  const ym = currentMonth();
+  const [from, setFrom] = useState(`${ym}-01`);
+  const [to, setTo] = useState(lastDayOf(ym));
+  const range: Range = { from, to, setFrom, setTo };
   return (
     <div>
       <Tabs
         tabs={[
           { value: 'day', label: 'Day end' },
           { value: 'summary', label: 'Summary' },
+          { value: 'date', label: 'Date wise' },
+          { value: 'department', label: 'Department' },
+          { value: 'role', label: 'Role' },
+          { value: 'employee', label: 'Employee' },
         ]}
         value={tab}
         onChange={setTab}
       />
-      {tab === 'day' ? <DayEnd filter={filter} onChoices={onChoices} /> : <Summary filter={filter} onChoices={onChoices} />}
+      {tab === 'day' ? (
+        <DayEnd filter={filter} onChoices={onChoices} />
+      ) : tab === 'summary' ? (
+        <Summary filter={filter} onChoices={onChoices} range={range} />
+      ) : tab === 'employee' ? (
+        <EmployeeDays filter={filter} />
+      ) : (
+        <Grouped filter={filter} onChoices={onChoices} range={range} by={tab} />
+      )}
+    </div>
+  );
+}
+
+/** A spreadsheet cell: quoted when it must be, and never run as a formula. */
+function csvCell(v: string | number | null): string {
+  const s = v === null ? '' : String(v);
+  // a leading =, +, - or @ would be run as a formula by a spreadsheet
+  const safe = /^[=+\-@]/.test(s) && typeof v === 'string' ? `'${s}` : s;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function saveCsv(name: string, lines: Array<Array<string | number | null>>) {
+  const csv = lines.map((l) => l.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function RangeBar({ range, children }: { range: Range; children?: React.ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3">
+      <input type="date" className="input w-auto" value={range.from} onChange={(e) => e.target.value && range.setFrom(e.target.value)} aria-label="From" />
+      <span className="text-sm text-ink-3">to</span>
+      <input type="date" className="input w-auto" value={range.to} onChange={(e) => e.target.value && range.setTo(e.target.value)} aria-label="To" />
+      {children}
+    </div>
+  );
+}
+
+const GROUP_HEAD: Record<GroupBy, string> = { date: 'Date', department: 'Department', role: 'Role' };
+const weekday = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' });
+
+/** The range a row a date, a row a department or a row a role (the designation). */
+function Grouped({ filter, onChoices, range, by }: Props & { range: Range; by: GroupBy }) {
+  const { from, to } = range;
+  const ok = from <= to;
+  const q = useQuery({ queryKey: ['attendance', 'report', 'summary', from, to, filter], queryFn: () => attendanceApi.summary({ from, to, ...filter }), enabled: ok });
+  const r = q.data;
+  useEffect(() => {
+    if (r) onChoices?.({ leads: r.leads, sittings: r.sittings });
+  }, [r, onChoices]);
+  const marked = (g: GroupRow) => REPORT_COLUMNS.reduce((n, c) => n + g.counts[c], 0);
+  const all = r ? (by === 'date' ? r.byDate : by === 'department' ? r.byDepartment : r.byDesignation) : [];
+  // a day nobody is marked on has nothing to show
+  const rows = by === 'date' ? all.filter((g) => marked(g) > 0) : all;
+  const shown = r ? REPORT_COLUMNS.filter((c) => r.totals[c] > 0) : [];
+  const name = (g: GroupRow) => (by === 'date' ? `${date(g.key)}, ${weekday(g.key)}` : g.key);
+  const save = () =>
+    r &&
+    saveCsv(`attendance-by-${by}-${r.from}-to-${r.to}.csv`, [
+      [GROUP_HEAD[by], 'People', ...shown.map((c) => r.labels[c]), 'Unpaid days'],
+      ...rows.map((g) => [by === 'date' ? g.key : g.key, g.people, ...shown.map((c) => g.counts[c]), days(g.unpaidDays)]),
+    ]);
+
+  return (
+    <div>
+      <RangeBar range={range}>
+        {r && rows.length > 0 && (
+          <button className="btn-secondary ml-auto" onClick={save}>
+            <Download {...ICON} className="text-ink-3" /> Download
+          </button>
+        )}
+      </RangeBar>
+      {!ok ? (
+        <EmptyState title="The first day is after the last day" hint="Pick a range that runs forward" />
+      ) : q.isLoading ? (
+        <Loading />
+      ) : q.error || !r ? (
+        <ErrorState message={q.error?.message ?? 'Could not load the summary'} onRetry={() => q.refetch()} />
+      ) : rows.length === 0 || shown.length === 0 ? (
+        <EmptyState title="Nothing marked in these days" hint="Mark the days in the Day view, or wait for the dialer, and the summary fills in" />
+      ) : (
+        <>
+          <div className="card overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-ink-3">
+                  <th className={`${TH} pl-4`}>{GROUP_HEAD[by]}</th>
+                  <th className={`${TH} text-right`}>People</th>
+                  {shown.map((c) => (
+                    <th key={c} className={`${TH} text-right`}>
+                      {r.labels[c]}
+                    </th>
+                  ))}
+                  <th className={`${TH} text-right`}>Unpaid days</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((g) => (
+                  <tr key={g.key}>
+                    <td className={`${TD} pl-4`}>{name(g)}</td>
+                    <td className={`${TD} num text-right text-ink-2`}>{g.people}</td>
+                    {shown.map((c) => (
+                      <td key={c} className={`${TD} num text-right`}>
+                        {dash(g.counts[c])}
+                      </td>
+                    ))}
+                    <td className={`${TD} num text-right font-medium`}>{g.unpaidDays === 0 ? dash(0) : days(g.unpaidDays)}</td>
+                  </tr>
+                ))}
+                <tr className="font-medium">
+                  <td className="px-3 py-2.5 pl-4">Total</td>
+                  <td className="num px-3 py-2.5 text-right">{by === 'date' ? '' : rows.reduce((n, g) => n + g.people, 0)}</td>
+                  {shown.map((c) => (
+                    <td key={c} className="num px-3 py-2.5 text-right">
+                      {r.totals[c]}
+                    </td>
+                  ))}
+                  <td className="num px-3 py-2.5 text-right">{days(r.unpaidDays)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-ink-3">
+            {by === 'date' ? 'A row a day: how many people had each status that day. ' : `A row a ${by}: the days its people had each status. `}
+            Unpaid days = NCNS + half shifts ÷ 2 + (unpaid late arrivals + unpaid early leavings) ÷ 4.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What a day was, in words. */
+function dayText(d: PersonDay): string {
+  if (!d.status) return 'Not marked';
+  if (d.status === 'leave') return d.leaveType ?? 'Leave';
+  if (d.status === 'off') return d.holidayName ?? (d.kind ? KIND_LABEL[d.kind] : 'Off');
+  if (d.status === 'absent') return d.sandwich ? 'Absent (off day between absences)' : d.kind === 'informed' ? 'Absent, informed' : 'Absent';
+  if ((d.status === 'late' || d.status === 'early_left') && d.excused) return `${STATUS_LABEL[d.status]}, approved`;
+  return STATUS_LABEL[d.status];
+}
+
+/** One employee's month, a row a day. */
+function EmployeeDays({ filter }: { filter: PeopleFilter }) {
+  const [ym, setYm] = useState(currentMonth());
+  const [sipId, setSipId] = useState('');
+  const people = useQuery({ queryKey: ['attendance', 'report', 'summary', `${ym}-01`, lastDayOf(ym), filter], queryFn: () => attendanceApi.summary({ from: `${ym}-01`, to: lastDayOf(ym), ...filter }) });
+  const list = people.data?.rows ?? [];
+  const picked = list.some((p) => p.sipId === sipId) ? sipId : '';
+  const q = useQuery({ queryKey: ['attendance', 'person', picked, ym], queryFn: () => attendanceApi.person(picked, ym), enabled: !!picked });
+  const r = q.data;
+  const tz = r?.settings.timeZone ?? 'UTC';
+  const rows = (r?.days ?? []).filter((d) => d.day <= (r?.today ?? d.day) || d.status);
+  const save = () =>
+    r &&
+    saveCsv(`attendance-${r.person.sipId}-${r.month}.csv`, [
+      ['Date', 'Day', 'Status', 'Arrival', 'Departure', 'Late, minutes', 'Left early, minutes', 'Note'],
+      ...rows.map((d) => [d.day, weekday(d.day), dayText(d), clock(d.arrivalAt ?? d.firstAt, tz), clock(d.departureAt ?? d.lastAt, tz), d.lateMinutes, d.earlyMinutes, d.note]),
+    ]);
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <select className="input w-auto min-w-[16rem]" value={picked} onChange={(e) => setSipId(e.target.value)} aria-label="Employee">
+          <option value="">{people.isLoading ? 'Loading people…' : 'Choose an employee'}</option>
+          {list.map((p) => (
+            <option key={p.sipId} value={p.sipId}>
+              {p.name} ({p.sipId})
+            </option>
+          ))}
+        </select>
+        <input type="month" className="input w-auto" value={ym} onChange={(e) => e.target.value && setYm(e.target.value)} aria-label="Month" />
+        {r && rows.length > 0 && (
+          <button className="btn-secondary ml-auto" onClick={save}>
+            <Download {...ICON} className="text-ink-3" /> Download
+          </button>
+        )}
+      </div>
+      {people.error ? (
+        <ErrorState message={people.error.message} onRetry={() => people.refetch()} />
+      ) : !picked ? (
+        <EmptyState title="Choose an employee" hint="Their month shows a row a day: status, arrival, departure and the minutes late or early" />
+      ) : q.isLoading ? (
+        <Loading />
+      ) : q.error || !r ? (
+        <ErrorState message={q.error?.message ?? 'Could not load the days'} onRetry={() => q.refetch()} />
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+            <Stat label="Present" value={r.totals.present + r.totals.working} />
+            <Stat label="Late" value={r.totals.late} />
+            <Stat label="Left early" value={r.totals.early_left} />
+            <Stat label="Half day" value={r.totals.half_day} />
+            <Stat label="Absent" value={r.totals.absent} />
+            <Stat label="Leave" value={r.totals.leave} note={r.totals.excused ? `${r.totals.excused} late or early approved` : undefined} />
+          </div>
+          <div className="card mt-4 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-ink-3">
+                  <th className={`${TH} pl-4`}>Date</th>
+                  <th className={TH}>Status</th>
+                  <th className={`${TH} text-right`}>Arrival</th>
+                  <th className={`${TH} text-right`}>Departure</th>
+                  <th className={`${TH} text-right`}>Late, min</th>
+                  <th className={`${TH} text-right`}>Left early, min</th>
+                  <th className={TH}>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((d) => (
+                  <tr key={d.day} className={d.status === 'off' ? 'text-ink-3' : ''}>
+                    <td className={`${TD} whitespace-nowrap pl-4`}>
+                      {date(d.day, true)} <span className="text-xs text-ink-3">{weekday(d.day)}</span>
+                    </td>
+                    <td className={`${TD} ${d.status === 'absent' ? 'text-bad' : ''}`}>{dayText(d)}</td>
+                    <td className={`${TD} num text-right`}>{clock(d.arrivalAt ?? d.firstAt, tz)}</td>
+                    <td className={`${TD} num text-right`}>{clock(d.departureAt ?? d.lastAt, tz)}</td>
+                    <td className={`${TD} num text-right`}>{d.lateMinutes ? d.lateMinutes : <span className="text-ink-3">–</span>}</td>
+                    <td className={`${TD} num text-right`}>{d.earlyMinutes ? d.earlyMinutes : <span className="text-ink-3">–</span>}</td>
+                    <td className={`${TD} text-ink-2`}>{d.note ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -169,10 +412,8 @@ function PeopleCard({ title, meta, people, tz, empty }: { title: string; meta: s
 const UNPAID: ReportColumn[] = ['halfShift', 'absent', 'earlyUnpaid', 'lateUnpaid'];
 const PAID: ReportColumn[] = ['earlyPaid', 'latePaid'];
 
-function Summary({ filter, onChoices }: Props) {
-  const ym = currentMonth();
-  const [from, setFrom] = useState(`${ym}-01`);
-  const [to, setTo] = useState(lastDayOf(ym));
+function Summary({ filter, onChoices, range }: Props & { range: Range }) {
+  const { from, to } = range;
   const ok = from <= to;
   const q = useQuery({ queryKey: ['attendance', 'report', 'summary', from, to, filter], queryFn: () => attendanceApi.summary({ from, to, ...filter }), enabled: ok });
   const r = q.data;
@@ -184,16 +425,13 @@ function Summary({ filter, onChoices }: Props) {
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <input type="date" className="input w-auto" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From" />
-        <span className="text-sm text-ink-3">to</span>
-        <input type="date" className="input w-auto" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To" />
+      <RangeBar range={range}>
         {r && rows.length > 0 && (
           <button className="btn-secondary ml-auto" onClick={() => download(r, rows)}>
             <Download {...ICON} className="text-ink-3" /> Download
           </button>
         )}
-      </div>
+      </RangeBar>
 
       {!ok ? (
         <EmptyState title="The first day is after the last day" hint="Pick a range that runs forward" />
@@ -311,20 +549,8 @@ function Summary({ filter, onChoices }: Props) {
 /** The summary as a CSV file, one row a person. */
 function download(r: SummaryReport, rows: SummaryReport['rows']) {
   const cols: ReportColumn[] = [...UNPAID, ...PAID];
-  const cell = (v: string | number | null) => {
-    const s = v === null ? '' : String(v);
-    // a leading =, +, - or @ would be run as a formula by a spreadsheet
-    const safe = /^[=+\-@]/.test(s) && typeof v === 'string' ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-  };
   const head = ['SIP ID', 'Name', 'Department', 'Designation', ...cols.map((c) => r.labels[c]), 'Unpaid days', ...r.leaveTypes, 'Present', 'Score'];
   const line = (x: { sipId: string; name: string; department: string | null; designation: string | null; counts: ReportCounts; unpaidDays: number; leaveByType: Record<string, number>; score: number | null }) =>
-    [x.sipId, x.name, x.department, x.designation, ...cols.map((c) => x.counts[c]), days(x.unpaidDays), ...r.leaveTypes.map((t) => x.leaveByType[t] ?? 0), x.counts.present, x.score].map(cell).join(',');
-  const csv = [head.map(cell).join(','), ...rows.map(line)].join('\r\n');
-  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `attendance-summary-${r.from}-to-${r.to}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+    [x.sipId, x.name, x.department, x.designation, ...cols.map((c) => x.counts[c]), days(x.unpaidDays), ...r.leaveTypes.map((t) => x.leaveByType[t] ?? 0), x.counts.present, x.score];
+  saveCsv(`attendance-summary-${r.from}-to-${r.to}.csv`, [head, ...rows.map(line)]);
 }

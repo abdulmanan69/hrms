@@ -106,6 +106,26 @@ const rewardSchema = z.object({
     .max(50)
     .refine((a) => new Set(a.map((x) => x.id)).size === a.length, 'Two awards have the same id')
     .default([]),
+  management: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(40),
+        name: z.string().trim().min(1, 'Every management perk needs a name').max(80),
+        enabled: z.boolean(),
+        sipIds: z.array(z.string().trim().min(1)).max(500),
+        role,
+        of: z.enum(['everyone', 'team', 'people']),
+        fromSipIds: z.array(z.string().trim().min(1)).max(2000),
+        mode: z.enum(['reached', 'stepped']),
+        slabs: z
+          .array(z.object({ from: z.number().int().min(1).max(1_000_000), rate: z.number().int().min(0).max(10_000_000) }))
+          .max(20)
+          .refine((s) => new Set(s.map((x) => x.from)).size === s.length, 'Two slabs start at the same number of sales'),
+      }),
+    )
+    .max(50)
+    .refine((m) => new Set(m.map((x) => x.id)).size === m.length, 'Two management perks have the same id')
+    .default([]),
 });
 
 /** The details a reward rule looks at; a key left out is not changed. */
@@ -417,7 +437,13 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
 
   app.put('/rewards', manage, async (req) => {
     const body = rewardSchema.parse(req.body) as RewardSettings;
-    const named = [...new Set(body.rules.flatMap((r) => r.sipIds))];
+    const management = body.management ?? [];
+    for (const m of management) {
+      m.slabs.sort((a, b) => a.from - b.from);
+      m.sipIds = [...new Set(m.sipIds)];
+      m.fromSipIds = m.of === 'people' ? [...new Set(m.fromSipIds)] : [];
+    }
+    const named = [...new Set([...body.rules.flatMap((r) => r.sipIds), ...management.flatMap((m) => [...m.sipIds, ...m.fromSipIds])])];
     if (named.length) {
       const found = new Set((await db.select({ sipId: employees.sipId }).from(employees).where(inArray(employees.sipId, named))).map((e) => e.sipId));
       const missing = named.find((s) => !found.has(s));
@@ -433,7 +459,7 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
       action: 'update',
       entity: 'incentive_plan',
       entityId: 'rewards',
-      summary: `updated the perks (${body.rules.length} rule${body.rules.length === 1 ? '' : 's'}: ${body.rules.map((r) => r.name).join(', ') || 'none'}; ${(body.awards ?? []).length} award${(body.awards ?? []).length === 1 ? '' : 's'}: ${(body.awards ?? []).map((a) => a.name).join(', ') || 'none'})`,
+      summary: `updated the perks (${body.rules.length} rule${body.rules.length === 1 ? '' : 's'}: ${body.rules.map((r) => r.name).join(', ') || 'none'}; ${(body.awards ?? []).length} award${(body.awards ?? []).length === 1 ? '' : 's'}: ${(body.awards ?? []).map((a) => a.name).join(', ') || 'none'}; ${management.length} management perk${management.length === 1 ? '' : 's'}: ${management.map((m) => m.name).join(', ') || 'none'})`,
       before,
       after: body,
     });

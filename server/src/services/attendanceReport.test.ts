@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnOf, dayEnd, labelOf, rangeSummary, unpaidDays, type ReportDay } from './attendanceReport.js';
+import { columnOf, dayEnd, labelOf, rangeGroups, rangeSummary, unpaidDays, type ReportDay } from './attendanceReport.js';
 
 const day = (over: Partial<ReportDay> = {}): ReportDay => ({
   day: '2026-12-30',
@@ -106,5 +106,32 @@ describe('range summary', () => {
     expect(r.rows[1].score).toBeNull();
     expect(r.leaveTypes).toEqual(['Casual Leave', 'Leave']);
     expect(r.unpaidDays).toBe(1.75);
+  });
+});
+
+describe('the range by date, department and role', () => {
+  const people = [
+    { ...person('W1', 'Asad'), dateOfJoining: '2026-12-01' },
+    { ...person('W2', 'Bina', 'Team Lead'), dateOfJoining: '2026-12-02' },
+    { sipId: 'W3', name: 'Chand', department: null, designation: null, dateOfJoining: '2026-11-01' },
+  ];
+  const days = new Map([
+    ['W1', [day({ day: '2026-12-01', status: 'absent' }), day({ day: '2026-12-02', status: 'late' })]],
+    ['W2', [day({ day: '2026-12-01', status: 'present' }), day({ day: '2026-12-02', status: 'half_day' })]],
+    ['W3', [day({ day: '2026-12-01', status: 'leave' }), day({ day: '2026-12-02', status: null })]],
+  ]);
+  const r = rangeGroups(people, days);
+
+  it('gives a row a date, without the days before someone joined', () => {
+    expect(r.byDate.map((d) => d.key)).toEqual(['2026-12-01', '2026-12-02']);
+    // Bina joined on the 2nd: her 1st is not counted
+    expect(r.byDate[0]).toMatchObject({ people: 2, counts: { absent: 1, leave: 1, present: 0 }, unpaidDays: 1 });
+    expect(r.byDate[1]).toMatchObject({ people: 3, counts: { lateUnpaid: 1, halfShift: 1 }, unpaidDays: 0.75 });
+  });
+  it('gives a row a department and a row a designation', () => {
+    expect(r.byDepartment.map((d) => [d.key, d.people])).toEqual([['No department', 1], ['Operations', 2]]);
+    expect(r.byDepartment[1].counts).toMatchObject({ absent: 1, lateUnpaid: 1, halfShift: 1 });
+    expect(r.byDesignation.map((d) => d.key)).toEqual(['CSR', 'No designation', 'Team Lead']);
+    expect(r.byDesignation[2]).toMatchObject({ people: 1, counts: { halfShift: 1 }, unpaidDays: 0.5 });
   });
 });

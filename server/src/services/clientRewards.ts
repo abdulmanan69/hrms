@@ -68,7 +68,7 @@ export interface RewardSale {
   firstPaymentOn: string | null;
 }
 
-export type RewardKind = 'percent' | 'gross' | 'discount' | 'discountCount' | 'dpCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'cancelled';
+export type RewardKind = 'percent' | 'gross' | 'discount' | 'discountCount' | 'dpCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'management' | 'cancelled';
 
 /** A prize given to a person for a month, as payroll sees it. */
 export interface GivenAward {
@@ -113,6 +113,7 @@ export const REWARD_COMPONENT: Record<Exclude<RewardKind, 'cancelled'>, string> 
   award: 'Perk award',
   dpPercent: 'Down payment reward',
   dpTarget: 'Down payment reward',
+  management: 'Management perk',
 };
 export const CANCELLED_COMPONENT = 'Cancelled sales';
 
@@ -152,6 +153,23 @@ export function counted(sale: RewardSale, rule: RewardRule | null, asOf: string,
   if (rule.daysLimit != null && daysApart(sale.saleDate, sale.cancelledOn) > rule.daysLimit) return true;
   if (monthOf(sale.cancelledOn) > monthOf(sale.saleDate) && !rule.deductCancelled) return true;
   return false;
+}
+
+/**
+ * What the payroll of `month` does with a sale:
+ *
+ *   paid           it counts and earns
+ *   paidCancelled  cancelled, and still counts (cancelled after the days limit)
+ *   notPaid        cancelled and earns nothing
+ *   takenBack      a sale of an earlier month cancelled in this one: what it
+ *                  earned is deducted on this month's payslip
+ */
+export type SaleState = 'paid' | 'paidCancelled' | 'notPaid' | 'takenBack';
+
+export function saleState(sale: RewardSale, rule: RewardRule | null, month: string, plan?: Pick<IncentiveSettings, SaleRole> | null): SaleState {
+  const { start, end } = monthBounds(month);
+  if (counted(sale, rule, end, plan)) return sale.cancelledOn && sale.cancelledOn <= end ? 'paidCancelled' : 'paid';
+  return sale.saleDate < start && sale.cancelledOn! >= start ? 'takenBack' : 'notPaid';
 }
 
 /** The amount of the highest tier reached, 0 below the first. */

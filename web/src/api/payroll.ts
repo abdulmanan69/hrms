@@ -103,7 +103,7 @@ export interface Payslip {
   loan: { balanceBefore: number; deducted: number; balanceAfter: number; installment: number; given: Array<{ type: 'loan' | 'advance'; amount: number; date: string; note: string | null }> } | null;
   sales: { closer: number; fronter: number; closerIncentive: number; fronterIncentive: number } | null;
   /** client-wise rewards and the cancelled-sale deduction, each with its working */
-  rewards?: Array<{ kind: 'percent' | 'gross' | 'discount' | 'discountCount' | 'dpCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'cancelled'; rule: string; role?: 'closer' | 'fronter'; basis: string; amount: number }>;
+  rewards?: Array<{ kind: 'percent' | 'gross' | 'discount' | 'discountCount' | 'dpCount' | 'daily' | 'firstPayment' | 'dpPercent' | 'dpTarget' | 'award' | 'management' | 'cancelled'; rule: string; role?: 'closer' | 'fronter'; basis: string; amount: number }>;
   currentSalaryDays: number;
   newSalaryDays: number;
   notJoinedDays: number;
@@ -337,6 +337,8 @@ export const payrollApi = {
   payslipPdfUrl: (id: number, download = true) => downloadUrl(`/payroll/payslips/${id}/pdf`, download ? { download: 1 } : undefined),
 
   payslip: (id: number) => api<Payslip>(`/payroll/payslips/${id}`),
+  payslipDetails: (id: number) => api<PayslipDetails>(`/payroll/payslips/${id}/details`),
+  salesCheck: (runId: number) => api<SalesCheck>(`/payroll/runs/${runId}/sales-check`),
   addLine: (id: number, body: { section: 'B' | 'C'; component: string; amount?: number; hours?: number }) =>
     api<Payslip>(`/payroll/payslips/${id}/lines`, { method: 'POST', body }),
   updateLine: (id: number, lineId: number, body: { component?: string; amount?: number }) =>
@@ -379,4 +381,66 @@ export function people(search: string) {
 
 export function departmentsList() {
   return api<{ data: Array<{ id: number; name: string; active: boolean; headcount: number }> }>('/org/departments');
+}
+
+/** What the payroll of a month does with a sale. */
+export type SaleState = 'paid' | 'paidCancelled' | 'notPaid' | 'takenBack';
+
+export interface SaleLine {
+  id: number;
+  role: 'closer' | 'fronter';
+  saleDate: string;
+  reference: string | null;
+  client: string | null;
+  amount: number | null;
+  cancelledOn: string | null;
+  state: SaleState;
+  /** the month it was sold in, against the payslip's month */
+  of: 'current' | 'last' | 'earlier';
+}
+
+/** Everything behind one payslip: the month day by day, the sales and the loan ledger. */
+export interface PayslipDetails {
+  payslipId: number;
+  sipId: string;
+  periodMonth: string;
+  attendance: {
+    timeZone: string;
+    counts: Record<string, number>;
+    days: Array<{ day: string; column: string | null; label: string; arrivalAt: string | null; departureAt: string | null; lateMinutes: number | null; earlyMinutes: number | null; note: string | null }>;
+  };
+  sales: {
+    lines: SaleLine[];
+    /** the counted sales the payslip was worked on */
+    onPayslip: { closer: number; fronter: number };
+    /** the counted sales as the records stand now */
+    now: { closer: number; fronter: number };
+    changed: boolean;
+  };
+  loan: { entries: Array<{ id: number; entryType: string; amount: number; entryDate: string; note: string | null; balanceAfter: number }> };
+}
+
+export interface SalesCheckRow {
+  sipId: string;
+  name: string;
+  /** confirmed sales received for the month, cancelled ones included */
+  closer: number;
+  fronter: number;
+  cancelled: number;
+  voided: number;
+  countedCloser: number;
+  countedFronter: number;
+  payslipId: number | null;
+  payslipCloser: number | null;
+  payslipFronter: number | null;
+  /** changed = the payslip holds another count than the sales give now; noPayslip = counted sales and no payslip in the run */
+  status: 'ok' | 'changed' | 'noPayslip';
+}
+
+export interface SalesCheck {
+  month: string;
+  runStatus: string;
+  rows: SalesCheckRow[];
+  flagged: number;
+  totals: { received: number; cancelled: number; counted: number; onPayslips: number };
 }

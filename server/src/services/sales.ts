@@ -2,11 +2,12 @@
  * Database side of sales: monthly counts per person and role, the client-wise
  * rewards, and which months are closed because their payroll is approved or paid.
  */
-import { and, eq, gte, inArray, lte } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
-import { payrollRuns, perkAwards, sales } from '../db/schema.js';
+import { employees, payrollRuns, perkAwards, sales } from '../db/schema.js';
 import { monthBounds } from '../lib/dates.js';
-import { computeRewards, countedSales, type GivenAward, type PersonRewards, type RewardSale, type RoleCounts } from './clientRewards.js';
+import { computeRewards, countedSales, REWARD_COMPONENT, ruleFor, saleState, type GivenAward, type PersonRewards, type RewardSale, type RoleCounts, type SaleState } from './clientRewards.js';
+import { managementDetails, type ActiveSales } from './managementPerks.js';
 import { computeIncentive, planFor, ROLE_COMPONENT, SALE_ROLES, type IncentiveResult, type SaleRole } from './incentives.js';
 import { getSetting, type IncentiveSettings } from './settings.js';
 
@@ -95,7 +96,93 @@ export async function rewardsFor(tx: DbOrTx, month: string, plan: IncentiveSetti
   for (const sipId of new Set([...sold.keys(), ...given.keys()])) {
     out.set(sipId, computeRewards(month, sold.get(sipId) ?? [], planFor(plan, sipId), settings, given.get(sipId)));
   }
+  // management perks: named people are paid on the active sales of others
+  const perks = (settings.management ?? []).filter((p) => p.enabled && p.sipIds.length > 0);
+  if (perks.length) {
+    const active = await activeSales(tx, month);
+    const team = perks.some((p) => p.of === 'team') ? await teams(tx) : new Map<string, string[]>();
+    const wanted = sipIds ? new Set(sipIds) : null;
+    for (const sipId of new Set(perks.flatMap((p) => p.sipIds))) {
+      if (wanted && !wanted.has(sipId)) continue;
+      const details = managementDetails(perks, sipId, active, (lead) => team.get(lead) ?? []);
+      if (!details.length) continue;
+      const mine = out.get(sipId) ?? { counts: { closer: 0, fronter: 0 }, additions: [], deduction: 0, details: [] };
+      const total = details.reduce((n, d) => n + d.amount, 0);
+      const line = mine.additions.find((a) => a.component === REWARD_COMPONENT.management);
+      if (line) line.amount += total;
+      else mine.additions.push({ component: REWARD_COMPONENT.management, amount: total });
+      mine.details.push(...details);
+      out.set(sipId, mine);
+    }
+  }
   return out;
+}
+
+/** Confirmed sales of the month not cancelled by its end, per person and role. */
+async function activeSales(tx: DbOrTx, month: string): Promise<ActiveSales> {
+  const { start, end } = monthBounds(month);
+  const rows = await tx
+    .select({ sipId: sales.sipId, role: sales.role, n: sql<number>`count(*)::int` })
+    .from(sales)
+    .where(and(eq(sales.status, 'confirmed'), gte(sales.saleDate, start), lte(sales.saleDate, end), sql`(${sales.cancelledOn} is null or ${sales.cancelledOn} > ${end})`))
+    .groupBy(sales.sipId, sales.role);
+  const out: ActiveSales = new Map();
+  for (const r of rows) {
+    if (r.role !== 'closer' && r.role !== 'fronter') continue;
+    const c = out.get(r.sipId) ?? { closer: 0, fronter: 0 };
+    c[r.role] = r.n;
+    out.set(r.sipId, c);
+  }
+  return out;
+}
+
+/** Who reports to whom: a team lead's SIP ID to the people who are not inactive under them. */
+async function teams(tx: DbOrTx): Promise<Map<string, string[]>> {
+  const rows = await tx.select({ sipId: employees.sipId, lead: employees.managerSipId }).from(employees).where(and(isNotNull(employees.managerSipId), ne(employees.status, 'inactive')));
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.lead!, [...(out.get(r.lead!) ?? []), r.sipId]);
+  return out;
+}
+
+export interface SaleLine {
+  id: number;
+  role: SaleRole;
+  saleDate: string;
+  reference: string | null;
+  client: string | null;
+  amount: number | null;
+  cancelledOn: string | null;
+  /** what the payroll of the month does with it */
+  state: SaleState;
+  /** the month it was sold in, against the payroll month */
+  of: 'current' | 'last' | 'earlier';
+}
+
+/**
+ * One person's sales as the payroll of `month` sees them: every sale of the
+ * month and of the month before, and any older one taken back in the month.
+ */
+export async function saleBreakdown(tx: DbOrTx, month: string, sipId: string, plan: IncentiveSettings): Promise<SaleLine[]> {
+  const { rules } = await getSetting(tx, 'saleRewards');
+  const own = planFor(plan, sipId);
+  const cur = monthBounds(month);
+  const last = monthBounds(monthsBack(month, 1));
+  const list = (await rewardSales(tx, monthsBack(month, LOOKBACK_MONTHS), month, [sipId])).get(sipId) ?? [];
+  if (!list.length) return [];
+  const text = await tx
+    .select({ id: sales.id, reference: sales.reference, externalRef: sales.externalRef })
+    .from(sales)
+    .where(inArray(sales.id, list.map((s) => s.id)))
+    .orderBy(asc(sales.id));
+  const refOf = new Map(text.map((t) => [t.id, t.reference ?? t.externalRef]));
+  const out: SaleLine[] = [];
+  for (const s of list) {
+    const state = saleState(s, ruleFor(s, rules), month, own);
+    const of = s.saleDate >= cur.start ? 'current' : s.saleDate >= last.start ? 'last' : 'earlier';
+    if (of === 'earlier' && state !== 'takenBack') continue;
+    out.push({ id: s.id, role: s.role, saleDate: s.saleDate, reference: refOf.get(s.id) ?? null, client: s.client, amount: s.value, cancelledOn: s.cancelledOn, state, of });
+  }
+  return out.sort((a, b) => b.saleDate.localeCompare(a.saleDate) || b.id - a.id);
 }
 
 export interface PersonIncentive {

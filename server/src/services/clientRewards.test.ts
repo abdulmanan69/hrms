@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeRewards, counted, countedSales, discountAmount, ruleFor, tierAmount, type RewardSale } from './clientRewards.js';
+import { computeRewards, counted, countedSales, discountAmount, ruleFor, saleState, tierAmount, type RewardSale } from './clientRewards.js';
 import type { IncentiveSettings, RewardRule } from './settings.js';
 
 const plan: IncentiveSettings = {
@@ -253,5 +253,26 @@ describe('down payment by number of sales', () => {
     expect(computeRewards('2026-12', sales, flat, { rules }).additions).toEqual([{ component: 'Down payment reward', amount: 3000 }]);
     expect(computeRewards('2026-12', sales.slice(0, 1), flat, { rules }).additions).toEqual([]);
     expect(computeRewards('2026-12', [...sales, made(5, 300), made(6, 150)], flat, { rules }).additions).toEqual([{ component: 'Down payment reward', amount: 8000 }]);
+  });
+});
+
+describe('what payroll does with a sale', () => {
+  const days7 = { ...plan, closer: { ...plan.closer, cancelPaidDays: 7 } };
+  it('pays a sale that is not cancelled, or is cancelled after the month', () => {
+    expect(saleState(sale('2026-12-03'), null, '2026-12', days7)).toBe('paid');
+    expect(saleState(sale('2026-12-03', { cancelledOn: '2027-01-02' }), null, '2026-12', days7)).toBe('paid');
+  });
+  it('keeps a sale cancelled after the days of its structure', () => {
+    expect(saleState(sale('2026-12-03', { cancelledOn: '2026-12-20' }), null, '2026-12', days7)).toBe('paidCancelled');
+  });
+  it('does not pay a sale cancelled within the days', () => {
+    expect(saleState(sale('2026-12-03', { cancelledOn: '2026-12-08' }), null, '2026-12', days7)).toBe('notPaid');
+    // no structure days and no rule: a cancelled sale earns nothing
+    expect(saleState(sale('2026-12-03', { cancelledOn: '2026-12-25' }), null, '2026-12', plan)).toBe('notPaid');
+  });
+  it('takes back a sale of an earlier month cancelled in this one', () => {
+    expect(saleState(sale('2026-11-28', { cancelledOn: '2026-12-02' }), null, '2026-12', days7)).toBe('takenBack');
+    // the month after, it is only a sale that was not paid
+    expect(saleState(sale('2026-11-28', { cancelledOn: '2026-12-02' }), null, '2027-01', days7)).toBe('notPaid');
   });
 });

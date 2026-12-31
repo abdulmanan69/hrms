@@ -76,9 +76,24 @@ export interface AwardType {
   minSales: number | null;
   every: 'week' | 'month';
 }
+/** A perk for management: named people are paid on the active (not cancelled) sales of others. */
+export interface ManagementPerk {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** who is paid */
+  sipIds: string[];
+  role: SaleRole;
+  /** whose sales: the whole company, the people who report to the person paid, or named people */
+  of: 'everyone' | 'team' | 'people';
+  fromSipIds: string[];
+  mode: 'reached' | 'stepped';
+  slabs: Slab[];
+}
 export interface RewardSettings {
   rules: RewardRule[];
   awards?: AwardType[];
+  management?: ManagementPerk[];
 }
 export interface GivenAward {
   id: number;

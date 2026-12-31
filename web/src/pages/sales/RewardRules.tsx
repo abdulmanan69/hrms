@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
-import { currentMonth, salesApi, type AwardType, type DiscountTier, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
+import { currentMonth, salesApi, type AwardType, type DiscountTier, type ManagementPerk, type RewardRule, type RewardSettings, type RewardTier } from '../../api/sales';
 import { money } from '../../lib/format';
 import { Card, CardHead, ErrorState, Field, FormError, ICON, Loading, PageHeader, Segmented, SipId, toast } from '../../components/ui';
 import { PersonPicker } from '../payroll/shared';
@@ -25,6 +25,18 @@ const newRule = (): RewardRule => ({
   discountCountTiers: [],
   firstPaymentPct: 0,
   dpCountTiers: [],
+});
+
+const newManagement = (): ManagementPerk => ({
+  id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+  name: '',
+  enabled: true,
+  sipIds: [],
+  role: 'closer',
+  of: 'everyone',
+  fromSipIds: [],
+  mode: 'reached',
+  slabs: [{ from: 1, rate: 0 }],
 });
 
 const newAward = (): AwardType => ({ id: `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: '', amounts: [0], minSales: null, every: 'month' });
@@ -87,8 +99,10 @@ function RewardRules() {
   const awards = state!.awards ?? [];
   const setRule = (id: string, next: RewardRule) => setState({ ...state!, rules: rules.map((r) => (r.id === id ? next : r)) });
   const setAward = (id: string, next: AwardType) => setState({ ...state!, awards: awards.map((a) => (a.id === id ? next : a)) });
+  const management = state!.management ?? [];
+  const setManagement = (id: string, next: ManagementPerk) => setState({ ...state!, management: management.map((m) => (m.id === id ? next : m)) });
   const dirty = JSON.stringify(state) !== JSON.stringify(q.data);
-  const unnamed = rules.some((r) => !r.name.trim()) || awards.some((a) => !a.name.trim());
+  const unnamed = rules.some((r) => !r.name.trim()) || awards.some((a) => !a.name.trim()) || management.some((m) => !m.name.trim());
 
   return (
     <Card>
@@ -186,7 +200,20 @@ function RewardRules() {
             <Plus {...ICON} className="text-ink-3" /> Add award
           </button>
         </div>
-        {unnamed && <FormError message="Every rule and every award needs a name" />}
+        <div className="border-t border-line pt-4">
+          <p className="text-sm">Management perks</p>
+          <p className="mb-3 text-xs text-ink-3">
+            For chosen people such as a manager or a team lead: paid on the active sales of others. A sale is active while it is not cancelled by the end of the month. It is added to the
+            person's payslip when the draft run is computed
+          </p>
+          {management.map((m) => (
+            <ManagementForm key={m.id} perk={m} onChange={(next) => setManagement(m.id, next)} onRemove={() => setState({ ...state!, management: management.filter((x) => x.id !== m.id) })} />
+          ))}
+          <button className="btn-secondary btn-sm" disabled={management.length >= 50} onClick={() => setState({ ...state!, management: [...management, newManagement()] })}>
+            <Plus {...ICON} className="text-ink-3" /> Add management perk
+          </button>
+        </div>
+        {unnamed && <FormError message="Every rule, award and management perk needs a name" />}
         <FormError message={save.error?.message} />
       </div>
     </Card>
@@ -335,6 +362,107 @@ function RuleForm({ rule: r, clients, onChange }: { rule: RewardRule; clients: s
             </span>
           </span>
         </label>
+      </div>
+    </div>
+  );
+}
+
+function People({ ids, onChange }: { ids: string[]; onChange: (ids: string[]) => void }) {
+  return (
+    <>
+      <PersonPicker value={null} onChange={(p) => p && !ids.includes(p.sipId) && onChange([...ids, p.sipId])} />
+      {ids.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {ids.map((id) => (
+            <span key={id} className="flex items-center gap-1">
+              <SipId id={id} />
+              <button className="text-ink-3 hover:text-ink" aria-label={`Remove ${id}`} onClick={() => onChange(ids.filter((x) => x !== id))}>
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ManagementForm({ perk: m, onChange, onRemove }: { perk: ManagementPerk; onChange: (m: ManagementPerk) => void; onRemove: () => void }) {
+  const set = <K extends keyof ManagementPerk>(key: K, value: ManagementPerk[K]) => onChange({ ...m, [key]: value });
+  const what = m.role === 'closer' ? 'sales' : 'transfers';
+  return (
+    <div className="mb-3 rounded-lg border border-line p-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Perk name" required>
+          <input className="input w-64" placeholder="Floor manager perk" value={m.name} maxLength={80} onChange={(e) => set('name', e.target.value)} />
+        </Field>
+        <Field label="Counted">
+          <Segmented options={[{ value: 'closer', label: 'Sales closed' }, { value: 'fronter', label: 'Transfers sold' }]} value={m.role} onChange={(v) => set('role', v)} />
+        </Field>
+        <label className="mb-2 flex items-center gap-2 text-xs text-ink-2">
+          <input type="checkbox" checked={m.enabled} onChange={(e) => set('enabled', e.target.checked)} />
+          In use
+        </label>
+        <button className="btn-ghost btn-sm mb-1 ml-auto" aria-label="Remove management perk" onClick={onRemove}>
+          <X {...ICON} />
+        </button>
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label="Paid to" hint={m.sipIds.length ? 'Each of these people is paid' : 'Pick the people who get this perk. With nobody picked it pays nothing'}>
+          <People ids={m.sipIds} onChange={(ids) => set('sipIds', ids)} />
+        </Field>
+        <Field
+          label={`On the active ${what} of`}
+          hint={m.of === 'everyone' ? 'Every active sale of the company in the month' : m.of === 'team' ? 'The people whose team lead is the person paid' : 'Only the people picked here'}
+        >
+          <Segmented
+            options={[
+              { value: 'everyone', label: 'The company' },
+              { value: 'team', label: 'Their own team' },
+              { value: 'people', label: 'Chosen people' },
+            ]}
+            value={m.of}
+            onChange={(v) => set('of', v)}
+          />
+          {m.of === 'people' && (
+            <div className="mt-2">
+              <People ids={m.fromSipIds} onChange={(ids) => set('fromSipIds', ids)} />
+            </div>
+          )}
+        </Field>
+      </div>
+      <div className="mt-4">
+        <p className="text-sm">Amount</p>
+        <p className="mb-2 text-xs text-ink-3">PKR for each active sale. One line from 1 is a fixed amount a sale; more lines make slabs</p>
+        {m.slabs.map((s, i) => (
+          <div key={i} className="mb-2 flex items-center gap-2 text-xs text-ink-3">
+            From
+            <Num label="From sales" className="w-20" value={s.from} onChange={(v) => set('slabs', m.slabs.map((x, k) => (k === i ? { ...x, from: Math.max(1, Math.round(v ?? 1)) } : x)))} />
+            active {what}, PKR
+            <Num label="Amount a sale" value={s.rate} onChange={(v) => set('slabs', m.slabs.map((x, k) => (k === i ? { ...x, rate: Math.round(v ?? 0) } : x)))} />
+            a sale
+            {m.slabs.length > 1 && (
+              <button className="btn-ghost btn-sm" aria-label="Remove slab" onClick={() => set('slabs', m.slabs.filter((_, k) => k !== i))}>
+                <X {...ICON} />
+              </button>
+            )}
+          </div>
+        ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn-secondary btn-sm" disabled={m.slabs.length >= 20} onClick={() => set('slabs', [...m.slabs, { from: (m.slabs[m.slabs.length - 1]?.from ?? 0) + 10, rate: 0 }])}>
+            <Plus {...ICON} className="text-ink-3" /> Add slab
+          </button>
+          {m.slabs.length > 1 && (
+            <Segmented
+              options={[
+                { value: 'reached', label: 'Every sale at the slab reached' },
+                { value: 'stepped', label: 'Each sale at its own slab' },
+              ]}
+              value={m.mode}
+              onChange={(v) => set('mode', v)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

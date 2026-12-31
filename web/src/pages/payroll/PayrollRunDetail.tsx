@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Download, ExternalLink, FileDown, Landmark, Pencil, RotateCcw, RefreshCw, Trash2, X } from 'lucide-react';
-import { payrollApi, type Payslip, type PayslipLine, type Run, type Skipped } from '../../api/payroll';
+import { Check, Download, ExternalLink, FileDown, Landmark, ListTree, Pencil, RotateCcw, RefreshCw, Trash2, X } from 'lucide-react';
+import { payrollApi, type Payslip, type PayslipLine, type Run, type SalesCheckRow, type Skipped } from '../../api/payroll';
 import {
   ConfirmModal,
   EmptyState,
@@ -224,6 +224,7 @@ export function PayrollRunDetail() {
                     <th className="th text-right">Additions</th>
                     <th className="th text-right">Deductions</th>
                     <th className="th text-right">Net, PKR</th>
+                    <th className="th" />
                   </tr>
                 </thead>
                 <tbody>
@@ -249,6 +250,17 @@ export function PayrollRunDetail() {
                       <td className="td num text-right text-ink-2">{money(p.totalAdditionsB)}</td>
                       <td className="td num text-right text-ink-2">{money(p.totalDeductionsC)}</td>
                       <td className={`td num text-right font-medium ${p.netTotal < 0 ? 'text-bad' : ''}`}>{money(p.netTotal)}</td>
+                      <td className="td text-right">
+                        <Link
+                          to={`/payroll/payslips/${p.id}#details`}
+                          className="icon-btn inline-flex h-7 w-7"
+                          title="Payments and deductions in detail"
+                          aria-label={`Details of ${p.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <ListTree size={15} strokeWidth={1.5} />
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -267,6 +279,7 @@ export function PayrollRunDetail() {
               <Ledger sections={sections} net={run.totalNet} />
             </div>
           </div>
+          <SalesCheckCard runId={runId} />
           {flagged.length > 0 && (
             <div className="card">
               <div className="card-head">
@@ -452,6 +465,9 @@ function PayslipEditor({ id, editable, onClose }: { id: number; editable: boolea
               <Link to={`/payroll/payslips/${p.id}`} className="btn-secondary btn-sm">
                 <ExternalLink {...ICON} className="text-ink-3" /> Open payslip
               </Link>
+              <Link to={`/payroll/payslips/${p.id}#details`} className="btn-secondary btn-sm">
+                <ListTree {...ICON} className="text-ink-3" /> Details
+              </Link>
               <a href={payrollApi.payslipPdfUrl(p.id)} className="btn-secondary btn-sm">
                 <FileDown {...ICON} className="text-ink-3" /> PDF
               </a>
@@ -462,6 +478,103 @@ function PayslipEditor({ id, editable, onClose }: { id: number; editable: boolea
       {adding && <LineModal payslipId={id} section={adding} onClose={() => setAdding(null)} onSaved={done} />}
       {editing && <LineModal payslipId={id} section={editing.section as 'B' | 'C'} line={editing} onClose={() => setEditing(null)} onSaved={done} />}
     </Modal>
+  );
+}
+
+/** The sales counter check: the month's sales against what the payslips were worked on. */
+function SalesCheckCard({ runId }: { runId: number }) {
+  const q = useQuery({ queryKey: ['payroll', 'run', runId, 'sales-check'], queryFn: () => payrollApi.salesCheck(runId) });
+  const [open, setOpen] = useState(false);
+  const c = q.data;
+  if (q.isLoading || q.error || !c || c.rows.length === 0) return null;
+  const draft = c.runStatus === 'draft';
+  const why = (r: SalesCheckRow) =>
+    r.status === 'noPayslip'
+      ? `${r.countedCloser + r.countedFronter} counted sales, no payslip in this run`
+      : `payslip ${r.payslipCloser ?? 0} closed and ${r.payslipFronter ?? 0} fronted, the sales now give ${r.countedCloser} and ${r.countedFronter}`;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <p className="card-title">Sales check</p>
+        <button className="btn-secondary btn-sm" onClick={() => setOpen(true)}>
+          Show all
+        </button>
+      </div>
+      <div className="px-5 pb-4 text-sm">
+        <dl className="space-y-1.5">
+          <Row label="Sales received" value={String(c.totals.received)} />
+          <Row label="Cancelled" value={String(c.totals.cancelled)} />
+          <Row label="Counted for incentive" value={String(c.totals.counted)} />
+          <Row label="On the payslips" value={String(c.totals.onPayslips)} />
+        </dl>
+        {c.flagged === 0 ? (
+          <p className="mt-3 text-xs text-ink-3">The payslips of all {c.rows.length} people with sales match the sales counted now</p>
+        ) : (
+          <div className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+            <p className="font-medium">
+              {c.flagged} {c.flagged === 1 ? 'person does' : 'people do'} not match{draft ? '. Recompute the run, or check them' : ''}
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {c.rows
+                .filter((r) => r.status !== 'ok')
+                .slice(0, 5)
+                .map((r) => (
+                  <li key={r.sipId}>
+                    {r.name}: {why(r)}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      {open && (
+        <Modal open wide title={`Sales check, ${month(c.month)}`} onClose={() => setOpen(false)}>
+          <div className="overflow-x-auto">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="th">Employee</th>
+                  <th className="th text-right">Closed</th>
+                  <th className="th text-right">Fronted</th>
+                  <th className="th text-right">Cancelled</th>
+                  <th className="th text-right">Counted now</th>
+                  <th className="th text-right">On payslip</th>
+                  <th className="th">Check</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.rows.map((r) => (
+                  <tr key={r.sipId}>
+                    <td className="td">
+                      <span className="flex items-center gap-2">
+                        {r.payslipId ? (
+                          <Link className="hover:underline" to={`/payroll/payslips/${r.payslipId}#details`}>
+                            {r.name}
+                          </Link>
+                        ) : (
+                          r.name
+                        )}
+                        <SipId id={r.sipId} />
+                      </span>
+                    </td>
+                    <td className="td num text-right">{r.closer}</td>
+                    <td className="td num text-right">{r.fronter}</td>
+                    <td className="td num text-right text-ink-2">{r.cancelled}</td>
+                    <td className="td num text-right">{r.countedCloser + r.countedFronter}</td>
+                    <td className="td num text-right">{r.payslipCloser === null ? '—' : (r.payslipCloser ?? 0) + (r.payslipFronter ?? 0)}</td>
+                    <td className="td">{r.status === 'ok' ? <Tag tone="good">Match</Tag> : r.status === 'noPayslip' ? <Tag tone="warn">No payslip</Tag> : <Tag tone="bad">Does not match</Tag>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-ink-3">
+            Closed and fronted are the sales received for the month, cancelled ones included. Counted now leaves out the cancelled sales that earn nothing. On payslip is the count the payslip was
+            worked on. Sales voided in the month: {c.rows.reduce((n, r) => n + r.voided, 0)}.
+          </p>
+        </Modal>
+      )}
+    </div>
   );
 }
 

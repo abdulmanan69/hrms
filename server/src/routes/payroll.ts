@@ -28,6 +28,10 @@ import { logoDataUrl } from '../services/logo.js';
 import { A_COMPONENTS, AUTO_C_COMPONENTS, overtimePay, withStandardLines } from '../services/payrollEngine.js';
 import { BASIC_KEY, componentsOf, keyOf, legacyColumns, sectionAProblems, splitGross, type StructureComponent } from '../services/salaryComponents.js';
 import { ROLE_COMPONENT } from '../services/incentives.js';
+import { saleBreakdown, salesCounts } from '../services/sales.js';
+import { columnOf, labelOf, REPORT_COLUMNS, type ReportColumn } from '../services/attendanceReport.js';
+import { buildDays } from './attendance.js';
+import { sales } from '../db/schema.js';
 import { renderPayslipsPdf } from '../services/payslipPdf.js';
 import type { FastifyReply } from 'fastify';
 
@@ -581,6 +585,116 @@ export async function payrollRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // PDFs are rendered from the records on every request and never stored
+  /**
+   * Everything behind one payslip, for explaining it: the month day by day,
+   * the sales that were paid, not paid or taken back (this month's and last
+   * month's), and the loan ledger. Sales and attendance are read as they are
+   * now; `sales.changed` says when that differs from what the payslip holds.
+   */
+  app.get('/payslips/:id/details', async (req) => {
+    const { id } = idParam.parse(req.params);
+    const slip = await payslipDetail(req, id);
+    const { start, end } = monthBounds(slip.periodMonth);
+    const attendanceSettings = await getSetting(db, 'attendance');
+    const built = await buildDays(db, [{ sipId: slip.sipId, name: slip.name, department: slip.departmentName, dateOfJoining: slip.dateOfJoining }], start, end);
+    const counts = Object.fromEntries(REPORT_COLUMNS.map((c) => [c, 0])) as Record<ReportColumn, number>;
+    const dayRows = (built.get(slip.sipId) ?? [])
+      .filter((d) => d.day >= slip.dateOfJoining)
+      .map((d) => {
+        const column = columnOf(d);
+        if (column) counts[column]++;
+        return {
+          day: d.day,
+          column,
+          label: labelOf(d),
+          arrivalAt: d.arrivalAt ?? d.firstAt,
+          departureAt: d.departureAt ?? d.lastAt,
+          lateMinutes: d.lateMinutes,
+          earlyMinutes: d.earlyMinutes,
+          note: d.note,
+        };
+      });
+    const plan = await getSetting(db, 'incentives');
+    const lines = await saleBreakdown(db, slip.periodMonth, slip.sipId, plan);
+    const now = (await salesCounts(db, slip.periodMonth, [slip.sipId])).get(slip.sipId) ?? { closer: 0, fronter: 0 };
+    const held = { closer: slip.sales?.closer ?? 0, fronter: slip.sales?.fronter ?? 0 };
+    const ledger = await db
+      .select({ id: loansAdvances.id, entryType: loansAdvances.entryType, amount: loansAdvances.amount, entryDate: loansAdvances.entryDate, note: loansAdvances.note, balanceAfter: loansAdvances.balanceAfter })
+      .from(loansAdvances)
+      .where(eq(loansAdvances.sipId, slip.sipId))
+      .orderBy(desc(loansAdvances.id))
+      .limit(24);
+    return {
+      payslipId: slip.id,
+      sipId: slip.sipId,
+      periodMonth: slip.periodMonth,
+      attendance: { timeZone: attendanceSettings.timeZone, counts, days: dayRows },
+      sales: {
+        lines,
+        onPayslip: held,
+        now: { closer: now.closer, fronter: now.fronter },
+        changed: held.closer !== now.closer || held.fronter !== now.fronter,
+      },
+      loan: { entries: ledger },
+    };
+  });
+
+  /**
+   * Sales counter check for a run: per person, the sales received for the
+   * month, how many are cancelled, how many count now, and how many the
+   * payslip was worked on. A row is flagged when the last two differ, or when
+   * someone with counted sales has no payslip in the run.
+   */
+  app.get('/runs/:id/sales-check', view, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const run = await getRun(db, id);
+    const { start, end } = monthBounds(run.periodMonth);
+    const received = await db
+      .select({
+        sipId: sales.sipId,
+        name: employeeNameSql,
+        closer: sql<number>`count(*) filter (where ${sales.role} = 'closer' and ${sales.status} = 'confirmed')::int`,
+        fronter: sql<number>`count(*) filter (where ${sales.role} = 'fronter' and ${sales.status} = 'confirmed')::int`,
+        cancelled: sql<number>`count(*) filter (where ${sales.status} = 'confirmed' and ${sales.cancelledOn} is not null and ${sales.cancelledOn} <= ${end})::int`,
+        voided: sql<number>`count(*) filter (where ${sales.status} = 'void')::int`,
+      })
+      .from(sales)
+      .innerJoin(employees, eq(sales.sipId, employees.sipId))
+      .where(and(sql`${sales.saleDate} >= ${start}`, lte(sales.saleDate, end)))
+      .groupBy(sales.sipId, employees.firstName, employees.middleInitial, employees.lastName);
+    const counted = await salesCounts(db, run.periodMonth);
+    const slips = await db.select({ id: payslips.id, sipId: payslips.sipId, snapshot: payslips.snapshot }).from(payslips).where(eq(payslips.runId, id));
+    const slipOf = new Map(slips.map((s) => [s.sipId, s]));
+    const seen = new Set<string>();
+    const rows = received.map((r) => {
+      seen.add(r.sipId);
+      const now = counted.get(r.sipId) ?? { closer: 0, fronter: 0 };
+      const slip = slipOf.get(r.sipId);
+      const held = slip ? ((slip.snapshot as PayslipSnapshot).sales ?? { closer: 0, fronter: 0 }) : null;
+      const status = !held ? (now.closer + now.fronter > 0 ? 'noPayslip' : 'ok') : held.closer !== now.closer || held.fronter !== now.fronter ? 'changed' : 'ok';
+      return { ...r, countedCloser: now.closer, countedFronter: now.fronter, payslipId: slip?.id ?? null, payslipCloser: held?.closer ?? null, payslipFronter: held?.fronter ?? null, status };
+    });
+    // a payslip that holds sales the month no longer has
+    for (const s of slips) {
+      const held = (s.snapshot as PayslipSnapshot).sales;
+      if (seen.has(s.sipId) || !held || held.closer + held.fronter === 0) continue;
+      rows.push({ sipId: s.sipId, name: (s.snapshot as PayslipSnapshot).name, closer: 0, fronter: 0, cancelled: 0, voided: 0, countedCloser: 0, countedFronter: 0, payslipId: s.id, payslipCloser: held.closer, payslipFronter: held.fronter, status: 'changed' });
+    }
+    rows.sort((a, b) => Number(a.status === 'ok') - Number(b.status === 'ok') || b.closer + b.fronter - (a.closer + a.fronter) || a.name.localeCompare(b.name));
+    return {
+      month: run.periodMonth,
+      runStatus: run.status,
+      rows,
+      flagged: rows.filter((r) => r.status !== 'ok').length,
+      totals: {
+        received: rows.reduce((n, r) => n + r.closer + r.fronter, 0),
+        cancelled: rows.reduce((n, r) => n + r.cancelled, 0),
+        counted: rows.reduce((n, r) => n + r.countedCloser + r.countedFronter, 0),
+        onPayslips: rows.reduce((n, r) => n + (r.payslipCloser ?? 0) + (r.payslipFronter ?? 0), 0),
+      },
+    };
+  });
+
   app.get('/payslips/:id/pdf', async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { download } = z.object({ download: z.enum(['1', 'true']).optional() }).parse(req.query);

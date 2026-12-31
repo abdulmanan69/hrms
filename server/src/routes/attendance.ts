@@ -30,7 +30,7 @@ import { employeeNameSql } from '../services/people.js';
 import { getSetting, setSetting } from '../services/settings.js';
 import { appendLedger } from '../services/leaveLedger.js';
 import { nameKey, planSheetRows, type SheetLeave } from '../services/attendanceImport.js';
-import { COLUMN_LABEL, dayEnd, rangeSummary, REPORT_COLUMNS, UNPAID_WEIGHT } from '../services/attendanceReport.js';
+import { COLUMN_LABEL, dayEnd, rangeGroups, rangeSummary, REPORT_COLUMNS, UNPAID_WEIGHT } from '../services/attendanceReport.js';
 import {
   KIND_LABEL,
   MANUAL_STATUSES,
@@ -525,6 +525,11 @@ export async function attendanceRoutes(app: FastifyInstance): Promise<void> {
       weights: UNPAID_WEIGHT,
       ...(await filterChoices(req.auth)),
       ...rangeSummary(
+        people.map((p) => ({ sipId: p.sipId, name: p.name, department: p.department, designation: p.designation ?? null, dateOfJoining: p.dateOfJoining })),
+        days,
+      ),
+      // the same days a row a date, a row a department and a row a designation
+      ...rangeGroups(
         people.map((p) => ({ sipId: p.sipId, name: p.name, department: p.department, designation: p.designation ?? null, dateOfJoining: p.dateOfJoining })),
         days,
       ),

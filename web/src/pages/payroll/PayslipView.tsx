@@ -1,10 +1,12 @@
+import { useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { FileDown, Printer } from 'lucide-react';
+import { FileDown, ListTree, Printer } from 'lucide-react';
 import { payrollApi, type Payslip } from '../../api/payroll';
 import { ErrorState, ICON, Loading, PageHeader, StatusTag } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { date, days, label, money, month } from '../../lib/format';
+import { PayslipDetails } from './PayslipDetails';
 
 /** Hides the app chrome (sidebar, top bar) and page padding when printing. */
 const PRINT_CSS = `
@@ -49,6 +51,11 @@ export function PayslipView() {
   const { id } = useParams();
   const { can } = useAuth();
   const q = useQuery({ queryKey: ['payroll', 'payslip', Number(id)], queryFn: () => payrollApi.payslip(Number(id)) });
+  // a link from the run opens the page at the details
+  const loaded = !!q.data;
+  useEffect(() => {
+    if (loaded && window.location.hash === '#details') document.getElementById('details')?.scrollIntoView();
+  }, [loaded]);
 
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />;
@@ -65,6 +72,9 @@ export function PayslipView() {
           subtitle={p.name}
           actions={
             <>
+              <a className="btn-secondary" href="#details" onClick={(e) => { e.preventDefault(); document.getElementById('details')?.scrollIntoView({ behavior: 'smooth' }); }}>
+                <ListTree {...ICON} className="text-ink-3" /> Details
+              </a>
               <button className="btn-secondary" onClick={() => window.print()}>
                 <Printer {...ICON} className="text-ink-3" /> Print
               </button>
@@ -76,6 +86,7 @@ export function PayslipView() {
         />
       </div>
       <PayslipDocument p={p} />
+      <PayslipDetails p={p} />
     </div>
   );
 }
@@ -266,6 +277,7 @@ const REWARD_LABEL = {
   award: 'Perk award',
   dpPercent: 'Down payment reward',
   dpTarget: 'Down payment target reward',
+  management: 'Management perk',
   cancelled: 'Cancelled sales',
 } as const;
 

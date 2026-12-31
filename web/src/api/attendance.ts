@@ -224,9 +224,20 @@ export interface SummaryRow {
   score: number | null;
 }
 
+/** A date range added up for one day, one department or one designation. */
+export interface GroupRow {
+  key: string;
+  people: number;
+  counts: ReportCounts;
+  unpaidDays: number;
+}
+
 export interface SummaryReport extends ReportChoices {
   from: string;
   to: string;
+  byDate: GroupRow[];
+  byDepartment: GroupRow[];
+  byDesignation: GroupRow[];
   rows: SummaryRow[];
   totals: ReportCounts;
   unpaidDays: number;

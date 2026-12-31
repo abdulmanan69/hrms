@@ -180,3 +180,47 @@ export function rangeSummary(people: Array<ReportPerson & { dateOfJoining?: stri
   });
   return { rows, totals, unpaidDays: unpaidDays(totals), leaveTypes: [...leaveTypes].sort() };
 }
+
+export interface GroupRow {
+  /** the department, the designation, or the day */
+  key: string;
+  /** people in the group; on a day, the people who had joined by then */
+  people: number;
+  counts: ReportCounts;
+  unpaidDays: number;
+}
+
+const NO_DEPARTMENT = 'No department';
+
+/**
+ * The same date range added up three ways: a row a day, a row a department
+ * and a row a designation (the role). Days before a person joined are left out.
+ */
+export function rangeGroups(people: Array<ReportPerson & { dateOfJoining?: string }>, days: Map<string, ReportDay[]>) {
+  const byDate = new Map<string, { people: number; counts: ReportCounts }>();
+  const byDepartment = new Map<string, { people: number; counts: ReportCounts }>();
+  const byDesignation = new Map<string, { people: number; counts: ReportCounts }>();
+  const group = (m: Map<string, { people: number; counts: ReportCounts }>, key: string) => {
+    if (!m.has(key)) m.set(key, { people: 0, counts: zero() });
+    return m.get(key)!;
+  };
+  for (const p of people) {
+    const dep = group(byDepartment, p.department ?? NO_DEPARTMENT);
+    const des = group(byDesignation, p.designation ?? NONE);
+    dep.people++;
+    des.people++;
+    for (const d of days.get(p.sipId) ?? []) {
+      if (p.dateOfJoining && d.day < p.dateOfJoining) continue;
+      const on = group(byDate, d.day);
+      on.people++;
+      const col = columnOf(d);
+      if (!col) continue;
+      on.counts[col]++;
+      dep.counts[col]++;
+      des.counts[col]++;
+    }
+  }
+  const rows = (m: Map<string, { people: number; counts: ReportCounts }>): GroupRow[] =>
+    [...m].map(([key, g]) => ({ key, people: g.people, counts: g.counts, unpaidDays: unpaidDays(g.counts) })).sort((a, b) => a.key.localeCompare(b.key));
+  return { byDate: rows(byDate), byDepartment: rows(byDepartment), byDesignation: rows(byDesignation) };
+}
